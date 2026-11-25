@@ -1,0 +1,59 @@
+
+## 1. GPT-Partitionstabelle in einer Image-Datei
+Disk disk.img: 64 MiB, 67108864 bytes, 131072 sectors
+Units: sectors of 1 * 512 = 512 bytes
+Sector size (logical/physical): 512 bytes / 512 bytes
+I/O size (minimum/optimal): 512 bytes / 512 bytes
+>>> Script header accepted.
+>>> Created a new GPT disklabel (GUID: BCBA6DB6-4333-4146-90E3-02DA416936EE).
+disk.img1: Created a new partition 1 of type 'Linux filesystem' and of size 24 MiB.
+disk.img2: Created a new partition 2 of type 'Linux swap' and of size 16 MiB.
+$ sfdisk -l disk.img | sed -e '/^Disk identifier/d' -e '/^Units/d'
+Disk disk.img: 64 MiB, 67108864 bytes, 131072 sectors
+Sector size (logical/physical): 512 bytes / 512 bytes
+I/O size (minimum/optimal): 512 bytes / 512 bytes
+Disklabel type: gpt
+
+Device     Start   End Sectors Size Type
+disk.img1   2048 51199   49152  24M Linux filesystem
+disk.img2  51200 83967   32768  16M Linux swap
+
+## 2. Dateisysteme und Swap auf Loop-Geräten
+$ mkfs.ext4 -q -L daten /dev/loop0
+$ mkswap -L auslagerung /dev/loop1
+Setting up swapspace version 1, size = 16 MiB (16773120 bytes)
+LABEL=auslagerung, UUID=39df7e11-b232-409f-a0d6-d20c08e917f1
+$ blkid -s LABEL -s TYPE /dev/loop0 /dev/loop1 | sed 's|/dev/loop[0-9]*|LOOP|'
+LOOP: LABEL="daten" TYPE="ext4"
+LOOP: LABEL="auslagerung" TYPE="swap"
+
+## 3. Einhängen, Ausgabe prüfen, aushängen
+$ mount /dev/loop0 mnt
+$ findmnt -n -o TARGET,FSTYPE,OPTIONS /tmp/lpic1/mnt | cut -c1-60
+/tmp/lpic1/mnt ext4   rw,relatime
+$ df -h /tmp/lpic1/mnt | tail -1 | awk '{print $2, $5, $6}'
+19M 1% /tmp/lpic1/mnt
+$ umount mnt
+
+## 4. Gemeinsame Bibliotheken
+$ ldd /bin/ls | awk '{print $1}' | head -5
+linux-vdso.so.1
+libselinux.so.1
+libc.so.6
+libpcre2-8.so.0
+/lib64/ld-linux-x86-64.so.2
+$ ldconfig -p | wc -l
+1144
+$ ldconfig -p | grep -m1 libc.so.6 | awk '{print $1, $2}'
+libc.so.6 (libc6,x86-64)
+
+## 5. GRUB 2 und Gastsystem
+$ command -v grub-install grub-mkconfig || echo 'GRUB-Werkzeuge nicht installiert (Container)'
+GRUB-Werkzeuge nicht installiert (Container)
+$ ls -d /etc/default/grub /boot/grub 2>&1 | head -2
+ls: cannot access '/etc/default/grub': No such file or directory
+ls: cannot access '/boot/grub': No such file or directory
+$ grep -m1 -o hypervisor /proc/cpuinfo || echo 'kein hypervisor-Flag'
+hypervisor
+$ systemd-detect-virt 2>&1 | head -1
+docker

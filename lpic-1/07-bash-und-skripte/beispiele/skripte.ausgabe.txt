@@ -1,0 +1,46 @@
+
+## 1. Startdateien, Aliase und Funktionen (eigene rcfile)
+$ bash --rcfile rc.sh -i -c 'type ll; gruss Ana; echo EDITOR=$EDITOR; ll -d . | cut -c1-10' 2>&1 | grep -v -E 'cannot set terminal|no job control'
+ll is aliased to `ls -l'
+Hallo, Ana!
+EDITOR=vim
+drwxr-xr-x
+
+## 2. Ein Skript mit Variablen, Parametern und Kontrollfluss
+$ ./demo.sh
+Skript: ./demo.sh, Parameter: 0, erster: Welt
+Standardname
+1 4 9 
+unbekannt
+n=2
+Jahr hat 4 Stellen
+$ ./demo.sh Ana
+Skript: ./demo.sh, Parameter: 1, erster: Ana
+Name: Ana
+1 4 9 
+bekannt
+n=2
+Jahr hat 4 Stellen
+
+## 3. Robustheit: set -e, -u, pipefail, trap
+$ bash robust.sh; echo Rückgabewert $?
+Datei: tmp.XXXX
+aufgeräumt
+Rückgabewert 1
+$ bash -c 'set -u; echo $nichtgesetzt' 2>&1; echo Rückgabewert $?
+bash: line 1: nichtgesetzt: unbound variable
+Rückgabewert 127
+
+## 4. Syntax und Fehlersuche
+$ bash -n demo.sh && echo 'Syntax in Ordnung'
+Syntax in Ordnung
+$ shellcheck -f gcc schlecht.sh | sed 's|^schlecht.sh:||' | cut -c1-110
+2:6: note: Double quote to prevent globbing and word splitting. [SC2086]
+3:10: error: Iterating over ls output is fragile. Use globs. [SC2045]
+3:15: note: Use ./*glob* or -- *glob* so names with dashes won't become options. [SC2035]
+3:29: note: Double quote to prevent globbing and word splitting. [SC2086]
+$ bash -x demo.sh Ben 2>&1 | head -4
++ set -u
++ name=Ben
++ echo 'Skript: demo.sh, Parameter: 1, erster: Ben'
+Skript: demo.sh, Parameter: 1, erster: Ben

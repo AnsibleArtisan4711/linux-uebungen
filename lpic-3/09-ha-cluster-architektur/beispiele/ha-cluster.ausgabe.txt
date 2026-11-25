@@ -1,0 +1,88 @@
+
+## 1. HA-Konzepte: Verfügbarkeit rechnen
+$ awk 'BEGIN {n=split("99 99.9 99.99 99.999", v, " "); for (i=1;i<=n;i++) printf "%s%% Verfügbarkeit = %.1f Minuten Ausfall im Jahr\n", v[i], (100-v[i])/100*365*24*60}'
+99% Verfügbarkeit = 5256.0 Minuten Ausfall im Jahr
+99.9% Verfügbarkeit = 525.6 Minuten Ausfall im Jahr
+99.99% Verfügbarkeit = 52.6 Minuten Ausfall im Jahr
+99.999% Verfügbarkeit = 5.3 Minuten Ausfall im Jahr
+
+## 2. Cluster-Architektur: Bausteine und Werkzeuge
+$ command -v corosync pacemakerd pcs crm crm_mon crm_resource stonith_admin | sed 's|.*/||' | tr '\n' ' '; echo
+corosync pacemakerd pcs crm crm_mon crm_resource stonith_admin 
+$ corosync -v | head -1; pacemakerd --version 2>&1 | head -1
+Corosync Cluster Engine, version '3.1.7'
+Pacemaker 2.1.6
+# Laufzeit: Corosync (Mitgliedschaft, Nachrichten, Quorum) unter Pacemaker (Ressourcen-Verwaltung); Corosync nutzt UDP-Port 5405 (laut Fachwissen)
+
+## 3. Corosync: Konfiguration schreiben und prüfen
+# Corosync prüft, ob die lokale Adresse zur Knotenliste passt: der Test läuft im Namensraum ha9 mit der Adresse 10.0.0.1 (node1)
+$ ip netns exec ha9 corosync -t -c corosync.conf 2>&1 | tail -1 | sed 's/^[A-Za-z]* [0-9]* [0-9:.]* //'; echo Rückgabewert ${PIPESTATUS[0]}
+notice  [MAIN  ] Corosync Cluster Engine exiting normally
+Rückgabewert 0
+$ corosync -t -c corosync.conf 2>&1 | grep -oE 'No valid name found for local host'
+No valid name found for local host
+$ corosync-keygen -k authkey 2>&1 | sed 's|/tmp/lpic3/||'; wc -c < authkey | sed 's/^/Schlüssel in Byte: /'
+Corosync Cluster Engine Authentication key generator.
+Gathering 2048 bits for key from /dev/urandom.
+Writing corosync key to authkey.
+Schlüssel in Byte: 256
+
+## 4. Pacemaker: Cluster-Informationsbasis (CIB) mit Ressourcen und Einschränkungen
+$ crm_verify -x cib.xml; echo Rückgabewert $?
+Rückgabewert 0
+$ crm_simulate -x cib.xml -S 2>/dev/null | sed -n '/Transition Summary/,/^$/p' | sed 's/ *$//' | tr -s ' '
+Transition Summary:
+ * Start vip ( node1 )
+ * Start web ( node1 )
+
+$ crm_simulate -x cib.xml -s 2>&1 | grep 'allocation score' | sed 's/^pcmk__primitive_assign: //'
+vip allocation score on node1: 100
+vip allocation score on node2: 0
+web allocation score on node1: 0
+web allocation score on node2: -INFINITY
+
+## 5. Quorum: Mehrheit berechnen und Bedeutung von two_node
+$ awk 'BEGIN {for (n=2;n<=6;n++) printf "%d Knoten: Quorum bei %d Stimmen, toleriert %d Ausfälle\n", n, int(n/2)+1, n-(int(n/2)+1)}'
+2 Knoten: Quorum bei 2 Stimmen, toleriert 0 Ausfälle
+3 Knoten: Quorum bei 2 Stimmen, toleriert 1 Ausfälle
+4 Knoten: Quorum bei 3 Stimmen, toleriert 1 Ausfälle
+5 Knoten: Quorum bei 3 Stimmen, toleriert 2 Ausfälle
+6 Knoten: Quorum bei 4 Stimmen, toleriert 2 Ausfälle
+$ grep -E 'provider|two_node' corosync.conf | sed 's/^ *//'
+provider: corosync_votequorum
+two_node: 1
+
+## 6. Fencing (STONITH): Pflicht in Produktionsclustern, hier Prüfung der Konfiguration
+$ stonith_admin -I 2>&1 | tail -3
+fence_legacy
+fence_watchdog
+2 fence devices found
+$ crm_verify -x cib-stonith.xml -V 2>&1 | grep -E 'error|Error' | head -2 | sed 's/^[a-z_]*: *//' | cut -c1-120; crm_verify -x cib-stonith.xml >/dev/null 2>&1; echo Rückgabewert $?
+(unpack_resources) 	error: Resource start-up disabled since no STONITH resources have been defined
+(unpack_resources) 	error: Either configure some or disable STONITH with the stonith-enabled option
+Rückgabewert 78
+
+## 7. Ressourcen-Agenten: Dummy-Agent mit den OCF-Aufrufen und Rückgabewerten
+Dummy monitor: Rückgabewert 7
+Dummy start: Rückgabewert 0
+Dummy monitor: Rückgabewert 0
+Dummy stop: Rückgabewert 0
+Dummy monitor: Rückgabewert 7
+$ OCF_ROOT=/usr/lib/ocf /usr/lib/ocf/resource.d/heartbeat/IPaddr2 meta-data | grep -oE '<parameter name="[a-z_]+"' | cut -d'"' -f2 | head -4 | tr '\n' ' '; echo
+ip nic cidr_netmask broadcast 
+$ ls /usr/lib/ocf/resource.d | tr '\n' ' '; echo
+heartbeat linbit pacemaker 
+
+## 8. Fehlersuche im Cluster: Konfigurationsfehler vor dem Einspielen finden
+$ corosync -t -c falsch.conf 2>&1 | tail -1 | sed 's/^parser error: //'
+falsch.conf:3: Missing closing brace
+$ crm_verify -x cib-falsch.xml 2>&1 | head -2 | sed 's/^[a-z_]*: *//' | cut -c1-110; crm_verify -x cib-falsch.xml >/dev/null 2>&1; echo Rückgabewert $?
+cib-falsch.xml:23: element rsc_location: validity error : IDREF attribute rsc references an unknown ID "gibtsn
+Errors found during check: config not valid
+Rückgabewert 78
+$ [ -x /usr/lib/ocf/resource.d/pacemaker/Nichtda ] && echo vorhanden || echo 'Agent ocf:pacemaker:Nichtda existiert nicht'
+Agent ocf:pacemaker:Nichtda existiert nicht
+$ crm_verify -x cib-agent.xml 2>&1 | wc -l | sed 's/^/Meldungen von crm_verify bei unbekanntem Agenten: /'; crm_verify -x cib-agent.xml >/dev/null 2>&1; echo Rückgabewert $?
+Meldungen von crm_verify bei unbekanntem Agenten: 0
+Rückgabewert 0
+$ Dummy bogus: Rückgabewert 3 (3 = nicht implementiert)

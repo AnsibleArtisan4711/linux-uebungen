@@ -1,0 +1,71 @@
+
+## 1. Gruppen und Benutzer anlegen (Sandkasten)
+$ groupadd -R /tmp/lpic1/root -g 2001 team
+$ useradd -R /tmp/lpic1/root -m -u 2001 -g team -s /bin/bash -c 'Ana Beispiel' ana
+$ useradd -R /tmp/lpic1/root -m -u 2002 -G team -s /usr/sbin/nologin ben
+$ usermod -R /tmp/lpic1/root -aG team ana
+$ usermod -R /tmp/lpic1/root -p "$(openssl passwd -6 -salt labsalt 'Labor-Passwort-1')" ana; echo Rückgabewert $?
+Rückgabewert 0
+
+## 2. Kontodateien lesen
+$ grep -E '^(ana|ben):' /tmp/lpic1/root/etc/passwd
+ana:x:2001:2001:Ana Beispiel:/home/ana:/bin/bash
+ben:x:2002:2002::/home/ben:/usr/sbin/nologin
+$ grep -E '^team:' /tmp/lpic1/root/etc/group
+team:x:2001:ben,ana
+$ cut -d: -f1,2 /tmp/lpic1/root/etc/shadow | sed -E 's/^(ana:\$6\$labsalt\$).*/\1.../'
+ana:$6$labsalt$...
+ben:!
+$ stat -c '%a %n' /tmp/lpic1/root/etc/passwd /tmp/lpic1/root/etc/shadow | sed 's|/tmp/lpic1/root||'
+644 /etc/passwd
+640 /etc/shadow
+
+## 3. Skeleton und Standardwerte
+$ ls -A /tmp/lpic1/root/etc/skel | tr '\n' ' '; echo
+.bash_logout .bashrc .profile willkommen.txt 
+$ ls -A /tmp/lpic1/root/home/ana | tr '\n' ' '; echo
+.bash_logout .bashrc .profile willkommen.txt 
+$ grep -E '^(UID_MIN|UID_MAX|PASS_MAX_DAYS|UMASK)' /tmp/lpic1/root/etc/login.defs | tr -s ' '
+UMASK		022
+PASS_MAX_DAYS	99999
+UID_MIN			 1000
+UID_MAX			60000
+
+## 4. Kennwortalterung
+$ chage -R /tmp/lpic1/root -M 90 -W 7 ana
+$ chage -R /tmp/lpic1/root -l ana | sed -n '5,7p'
+Minimum number of days between password change		: 0
+Maximum number of days between password change		: 90
+Number of days of warning before password expires	: 7
+
+## 5. Löschen
+$ userdel -R /tmp/lpic1/root -r ben
+userdel: ben mail spool (/var/mail/ben) not found
+$ grep -c '^ben:' /tmp/lpic1/root/etc/passwd; ls /tmp/lpic1/root/home
+0
+ana
+
+## 6. Cron: Zeitangaben prüfen
+$ crontab -n /tmp/lpic1/crontab.txt && echo 'Syntax in Ordnung'
+The syntax of the crontab file was successfully checked.
+Syntax in Ordnung
+$ crontab -n /tmp/lpic1/falsch.txt 2>&1 | head -2
+"/tmp/lpic1/falsch.txt":0: bad minute
+errors in crontab file, can't install.
+$ command -v at atd cron anacron
+/usr/bin/at
+/usr/sbin/atd
+/usr/sbin/cron
+
+## 7. Lokalisierung und Zeitzone
+$ locale -a | head -4
+C
+C.utf8
+POSIX
+$ LC_ALL=C.UTF-8 date -u -d '2026-11-25 12:00' '+%A, %d. %B %Y'
+Wednesday, 25. November 2026
+$ TZ=Europe/Vienna date -d '2026-07-01 12:00 UTC' '+%H:%M %Z'; TZ=Europe/Vienna date -d '2026-12-01 12:00 UTC' '+%H:%M %Z'
+14:00 CEST
+13:00 CET
+$ printf 'Grüße\n' | iconv -f UTF-8 -t ISO-8859-1 | od -An -c | head -1
+   G   r 374 337   e  \n

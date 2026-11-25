@@ -1,0 +1,94 @@
+
+## 1. Mail-Konzepte: Rollen und Programme (MTA, MDA, MUA)
+$ command -v postfix dovecot sendmail mail | sed 's|.*/||' | tr '\n' ' '; echo
+postfix dovecot sendmail mail 
+$ postconf -d mail_version | tr -s ' '; doveconf -n 2>/dev/null | sed -n '1p' | cut -c1-30
+mail_version = 3.8.6
+# 2.3.21 (47349e2482): /etc/do
+
+## 2. Postfix-Grundlagen: eigenes Konfigurationsverzeichnis prüfen
+$ postconf -c /tmp/lpic2/etc -n 2>/dev/null | cut -d= -f1 | tr -d ' ' | tr '\n' ' '; echo
+alias_maps data_directory inet_interfaces inet_protocols mydestination mydomain myhostname myorigin queue_directory transport_maps virtual_alias_maps 
+$ postfix -c /tmp/lpic2/etc check 2>&1 | head -2 | sed 's|/tmp/lpic2/||g'
+postfix: Postfix is using backwards-compatible default settings
+postfix: See http://www.postfix.org/COMPATIBILITY_README.html for details
+
+## 3. Zustellung: Aliase, virtuelle Adressen und Zustellwege abfragen
+$ postalias /tmp/lpic2/etc/aliases && postmap /tmp/lpic2/etc/virtual /tmp/lpic2/etc/transport && ls etc | tr '\n' ' '; echo
+aliases aliases.db main.cf master.cf transport transport.db virtual virtual.db 
+$ postmap -q info@lab.example hash:/tmp/lpic2/etc/virtual
+ana@lab.example
+$ postmap -q verkauf@lab.example hash:/tmp/lpic2/etc/virtual
+ana@lab.example, ben@lab.example
+$ postmap -q extern.example hash:/tmp/lpic2/etc/transport
+smtp:[192.0.2.25]:25
+$ postmap -q webmaster hash:/tmp/lpic2/etc/aliases
+ana
+$ postmap -q unbekannt@lab.example hash:/tmp/lpic2/etc/virtual; echo Rückgabewert $?
+Rückgabewert 1
+
+## 4. Postfachzugriff: Dovecot-Konfiguration prüfen (IMAP/POP3), ohne den Dienst zu starten
+$ doveconf -n -c /tmp/lpic2/dovecot.conf 2>&1 | grep -E '^(protocols|mail_location|ssl|disable_plaintext_auth|auth_mechanisms)' 
+auth_mechanisms = plain login
+mail_location = maildir:~/Maildir
+protocols = imap pop3
+ssl = required
+ssl_cert = </etc/ssl/certs/ssl-cert-snakeoil.pem
+ssl_key = # hidden, use -P to show it
+$ doveconf -c /tmp/lpic2/dovecot.conf -h protocols
+imap pop3
+$ doveconf -n -c /tmp/lpic2/dovecot-falsch.conf 2>&1 | grep -iE 'unknown|error|fatal' | head -1 | sed 's|/tmp/lpic2/||'
+doveconf: Fatal: Error in configuration file dovecot-falsch.conf line 2: Unknown setting: mail_locaton
+
+## 5. Linux als Router mit NAT (nftables), drei Namensräume: Client mr1, Router mr2, Server mr3
+$ ip netns exec mr1 python3 -c "import urllib.request as u; print(u.urlopen('http://10.90.2.2:8080/', timeout=3).status)" 2>&1 | tail -1
+urllib.error.URLError: <urlopen error timed out>
+$ ip -n mr3 route
+10.90.2.0/24 dev b0 proto kernel scope link src 10.90.2.2 
+$ [ -s server.log ] || echo 'keine vollständige Anfrage beim Server angekommen: Antwortpakete finden keinen Rückweg'
+keine vollständige Anfrage beim Server angekommen: Antwortpakete finden keinen Rückweg
+$ ip netns exec mr2 nft -c -f nat.nft && echo Syntax-OK
+Syntax-OK
+$ ip netns exec mr1 python3 -c "import urllib.request as u; print(u.urlopen('http://10.90.2.2:8080/', timeout=3).status)" 2>&1 | tail -1
+200
+$ sort -u server.log
+10.90.2.1
+$ ip netns exec mr2 nft list ruleset | grep -c masquerade | sed 's/^/Masquerade-Regeln: /'
+Masquerade-Regeln: 1
+
+## 6. FTP-Dienst: vsftpd auf Port 2121 mit lokalem Testkonto
+$ python3 ftptest.py 2>&1
+Begrüßung: 220
+Anmeldung: 230
+Verzeichnis: /
+Dateien: ['hallo.txt']
+nach Upload: neu.txt
+falsches Kennwort: 530
+anonym: 530
+$ vsftpd -v 0>&1 2>&1 | head -1
+vsftpd: version 3.0.5
+
+## 7. SSH-Server (Port 2222) mit Schlüssel und OpenVPN mit statischem Schlüssel
+$ sshd -t -f /tmp/lpic2/sshd.conf && echo Konfiguration-OK
+Konfiguration-OK
+$ ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -i /tmp/lpic2/id_lab sshana@127.0.0.1 'echo Anmeldung mit Schlüssel erfolgreich; id -un'
+Anmeldung mit Schlüssel erfolgreich
+sshana
+$ ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o PreferredAuthentications=password -o PubkeyAuthentication=no sshana@127.0.0.1 true 2>&1 | tail -1
+sshana@127.0.0.1: Permission denied (publickey,keyboard-interactive).
+$ ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -i /tmp/lpic2/id_lab root@127.0.0.1 true 2>&1 | tail -1
+root@127.0.0.1: Permission denied (publickey,keyboard-interactive).
+$ ip netns exec ovc ping -c2 -W1 10.9.0.1 | grep -E 'transmitted' | sed 's/, time.*//'
+2 packets transmitted, 2 received, 0% packet loss
+$ ip -n ovc -br addr | awk '/tun/ {print $1, $3, $4, $5}'
+tun0 10.9.0.2 peer 10.9.0.1/32
+$ grep -c 'Initialization Sequence Completed' ovc.log | sed 's/^/Verbindung aufgebaut: /'
+Verbindung aufgebaut: 1
+
+## 8. Fehlersuche Sicherheit: falscher Schlüssel, Konfigurationsfehler
+$ printf 'Port 2222\nPermitRootLogn no\n' > falsch-sshd.conf; sshd -t -f /tmp/lpic2/falsch-sshd.conf 2>&1 | sed 's|/tmp/lpic2/||' | head -1
+falsch-sshd.conf: line 2: Bad configuration option: PermitRootLogn
+$ postfix -c /tmp/lpic2/nichtda check 2>&1 | head -1 | sed 's|/tmp/lpic2/||'
+postfix: fatal: open nichtda/main.cf: No such file or directory
+$ ip netns exec ovc ping -c1 -W1 10.9.0.99 | grep transmitted | sed 's/, time.*//'
+ping: connect: Network is unreachable

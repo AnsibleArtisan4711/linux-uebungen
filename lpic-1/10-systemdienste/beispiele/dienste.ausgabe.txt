@@ -1,0 +1,53 @@
+
+## 1. Zeit und Zeitzonen
+$ date -u -d @0 '+%Y-%m-%d %H:%M:%S %Z'
+1970-01-01 00:00:00 UTC
+$ TZ=Europe/Vienna date -d '2026-03-29 01:30 UTC' '+%H:%M %Z'
+03:30 CEST
+$ hwclock --show 2>&1 | head -1
+bash: line 1: hwclock: command not found
+$ timedatectl 2>&1 | head -2
+System has not been booted with systemd as init system (PID 1). Can't operate.
+Failed to connect to bus: Host is down
+
+## 2. Zeitsynchronisation: chrony-Konfiguration lesen
+$ chronyd -p -f chrony.conf 2>&1 | head -4
+pool 2.pool.ntp.org iburst maxsources 4
+makestep 1.0 3
+rtcsync
+
+## 3. Protokollierung mit rsyslog (eigene Konfiguration)
+$ rsyslogd -N1 -f /tmp/lpic1/rsyslog.conf 2>&1 | tail -1 | sed 's|/tmp/lpic1/||'
+rsyslogd: End of config validation run. Bye.
+$ logger -u /tmp/lpic1/log.sock -t uebung -p local0.notice 'Hallo aus local0'
+$ logger -u /tmp/lpic1/log.sock -t uebung -p user.err 'Fehlermeldung'
+$ cat /tmp/lpic1/lokal0.log
+local0.notice uebung:  Hallo aus local0
+$ cat /tmp/lpic1/warnungen.log
+user.err uebung:  Fehlermeldung
+
+## 4. Logrotation
+$ logrotate -d -s /tmp/lpic1/lr.state logrotate.conf 2>&1 | grep -E 'considering|rotating|compressing' | sed 's|/tmp/lpic1/||' | head -3
+rotating pattern: app.log  1024 bytes (2 rotations)
+considering log app.log
+  log needs rotating
+$ logrotate -f -s /tmp/lpic1/lr.state logrotate.conf; ls app.log*
+app.log.1.gz
+
+## 5. Mail-Grundlagen: Postfix-Werte und Aliase (ohne Versand)
+$ postconf -d mail_version | tr -s ' '
+mail_version = 3.8.6
+$ postconf -d myorigin inet_interfaces | tr -s ' '
+myorigin = $myhostname
+inet_interfaces = all
+$ postalias /tmp/lpic1/aliases && postmap -q webmaster hash:/tmp/lpic1/aliases
+ana, ben
+
+## 6. Dienste und systemd-Units
+$ systemd-analyze verify /tmp/lpic1/uebung.service 2>&1 | grep -v IPv6; echo Rückgabewert ${PIPESTATUS[0]}
+Rückgabewert 0
+$ systemctl status ssh 2>&1 | head -2
+System has not been booted with systemd as init system (PID 1). Can't operate.
+Failed to connect to bus: Host is down
+$ command -v cupsd lpstat lp || echo 'CUPS nicht installiert: Druckdienste hier nicht ausgeführt'
+CUPS nicht installiert: Druckdienste hier nicht ausgeführt

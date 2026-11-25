@@ -1,0 +1,82 @@
+
+## 1. dpkg: installierte Pakete abfragen
+$ dpkg -s bash | grep -E '^(Package|Status|Priority)'
+Package: bash
+Status: install ok installed
+Priority: required
+$ dpkg -S /usr/bin/ls
+coreutils: /usr/bin/ls
+$ dpkg -S /bin/ls
+dpkg-query: no path found matching pattern /bin/ls
+$ dpkg -L coreutils | grep -c '^/usr/bin/'
+105
+$ dpkg -l | awk 'NR>5' | wc -l
+1625
+
+## 2. apt: Paketquellen und Richtlinie
+$ apt-cache policy hello | sed -n '1,4p'
+hello:
+  Installed: (none)
+  Candidate: 2.10-3build1
+  Version table:
+$ apt-cache show hello | grep -E '^(Package|Version|Depends)' | head -3
+Package: hello
+Version: 2.10-3build1
+Depends: libc6 (>= 2.38)
+
+## 3. Paket laden und untersuchen, ohne es zu installieren
+$ apt-get -o APT::Sandbox::User=root download hello
+Get:1 http://archive.ubuntu.com/ubuntu noble/main amd64 hello amd64 2.10-3build1 [26.0 kB]
+Fetched 26.0 kB in 0s (188 kB/s)
+$ dpkg -I hello_*.deb | grep -E '^ (Package|Version|Architecture|Depends)'
+ Package: hello
+ Version: 2.10-3build1
+ Architecture: amd64
+ Depends: libc6 (>= 2.38)
+$ dpkg -c hello_*.deb | awk '{print $1, $6}' | head -4
+drwxr-xr-x ./
+drwxr-xr-x ./usr/
+drwxr-xr-x ./usr/bin/
+-rwxr-xr-x ./usr/bin/hello
+$ mkdir x && dpkg -x hello_*.deb x && find x -type f | sort | head -3
+x/usr/bin/hello
+x/usr/share/doc/hello/NEWS.gz
+x/usr/share/doc/hello/changelog.Debian.gz
+
+## 4. Abhängigkeiten und Simulation
+$ apt-cache depends hello | head -3
+hello
+  Depends: libc6
+  Conflicts: hello-traditional
+$ apt-cache rdepends --installed bash | sed -n '1,3p'
+bash
+Reverse Depends:
+$ apt-get -s install tree 2>&1 | grep -E '^(Inst|The following NEW)' | head -3
+The following NEW packages will be installed:
+Inst tree (2.1.1-2ubuntu3.24.04.2 Ubuntu:24.04/noble-updates [amd64])
+
+## 5. RPM: eigenes Demopaket bauen, abfragen, in einem Testverzeichnis installieren
+$ rpmbuild -bb --define '_topdir /tmp/lpic1/rpm' rpm/SPECS/lpic-demo.spec 2>&1 | grep -E '^Wrote' | sed 's|/tmp/lpic1/||'
+Wrote: rpm/RPMS/noarch/lpic-demo-1.0-1.noarch.rpm
+$ rpm -qpi rpm/RPMS/noarch/lpic-demo-1.0-1.noarch.rpm | grep -E '^(Name|Version|Release|Summary)'
+Name        : lpic-demo
+Version     : 1.0
+Release     : 1
+Summary     : Demopaket fuer die Uebung
+$ rpm -qpl rpm/RPMS/noarch/lpic-demo-1.0-1.noarch.rpm
+/usr/share/lpic-demo/gruss.txt
+$ rpm --root /tmp/lpic1/rroot --initdb; rpm --root /tmp/lpic1/rroot -ivh --nodeps rpm/RPMS/noarch/lpic-demo-1.0-1.noarch.rpm 2>&1 | tail -2
+Updating / installing...
+lpic-demo-1.0-1                       ########################################
+$ rpm --root /tmp/lpic1/rroot -qa
+lpic-demo-1.0-1.noarch
+$ rpm --root /tmp/lpic1/rroot -qf /usr/share/lpic-demo/gruss.txt
+lpic-demo-1.0-1.noarch
+$ echo geaendert >> /tmp/lpic1/rroot/usr/share/lpic-demo/gruss.txt; rpm --root /tmp/lpic1/rroot -V lpic-demo
+S.5......    /usr/share/lpic-demo/gruss.txt
+$ rpm --root /tmp/lpic1/rroot -e lpic-demo; rpm --root /tmp/lpic1/rroot -qa | wc -l
+rpm: RPM should not be used directly install RPM packages, use Alien instead!
+rpm: However assuming you know what you are doing...
+0
+$ command -v dnf yum || echo 'dnf und yum nicht installiert (Debian-Familie), kein RPM-Repository im Labor'
+dnf und yum nicht installiert (Debian-Familie), kein RPM-Repository im Labor

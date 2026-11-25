@@ -1,0 +1,100 @@
+
+## 1. DRBD: Ressource beschreiben und die Konfiguration einlesen
+# drbdadm erkennt den eigenen Knoten an Rechnername und Adresse: Test im Namensraum dr10 mit Adresse 10.0.0.1 und Rechnername node1
+$ ip netns exec dr10 unshare --uts bash -c 'hostname node1; drbdadm -c drbd.conf dump 2>/dev/null' | grep -E 'resource|protocol|device|meta-disk|address|node-id|hosts' | sed 's/^ *//' | tr -s ' '
+# resource r0 on node1: not ignored, not stacked
+resource r0 {
+device /dev/drbd0 minor 0;
+meta-disk internal;
+node-id 0;
+address ipv4 10.0.0.1:7789;
+node-id 1;
+address ipv4 10.0.0.2:7789;
+hosts node1 node2;
+protocol C;
+$ ip netns exec dr10 unshare --uts bash -c 'hostname node1; drbdadm -c drbd.conf up r0' 2>&1 | grep -v modinfo | head -2 | cut -c1-110
+modprobe: FATAL: Module drbd not found in directory /lib/modules/6.18.44-fc-v880
+Failed to modprobe drbd (No such file or directory)
+# Das Kernelmodul drbd fehlt im Container: Betrieb (up, primary, Synchronisation) nicht ausgeführt
+
+## 2. Geclusterte Dateisysteme: Voraussetzungen prüfen
+$ grep -E 'gfs2|ocfs2' /proc/filesystems | wc -l | sed 's/^/gfs2 oder ocfs2 im Kernel: /'
+gfs2 oder ocfs2 im Kernel: 0
+$ command -v mkfs.gfs2 mkfs.ocfs2 dlm_controld >/dev/null && echo vorhanden || echo 'GFS2/OCFS2-Werkzeuge und dlm_controld nicht installiert: nicht ausgeführt'
+GFS2/OCFS2-Werkzeuge und dlm_controld nicht installiert: nicht ausgeführt
+
+## 3. iSCSI: Ziel (Target) mit tgtd bereitstellen und auslesen
+$ tgtadm --lld iscsi --op new --mode target --tid 1 -T iqn.2026-11.example.lab:disk1; echo Rückgabewert $?
+Rückgabewert 0
+$ tgtadm --lld iscsi --op new --mode logicalunit --tid 1 --lun 1 -b /tmp/lpic3/lun.img; echo Rückgabewert $?
+Rückgabewert 0
+$ tgtadm --lld iscsi --op bind --mode target --tid 1 -I 127.0.0.1; echo Rückgabewert $?
+Rückgabewert 0
+$ tgtadm --lld iscsi --op show --mode target | grep -E '^Target|LUN: 1|Size|Backing store path|^        [0-9]' | sed 's|/tmp/lpic3/||' | sed 's/^ *//'
+Target 1: iqn.2026-11.example.lab:disk1
+Size: 0 MB, Block size: 1
+Backing store path: None
+LUN: 1
+Size: 17 MB, Block size: 512
+Backing store path: lun.img
+127.0.0.1
+$ iscsiadm -m discovery -t sendtargets -p 127.0.0.1:3260 2>&1 | tail -1 | cut -c1-80
+iscsiadm: Could not perform SendTargets discovery: iSCSI driver not found. Pleas
+# Initiator (nicht ausgeführt, benötigt iscsid): iscsiadm -m discovery -t sendtargets -p <Ziel>; iscsiadm -m node -T iqn... -p <Ziel> --login
+
+## 4. Multipath: Voreinstellungen und Konfigurationsdatei
+$ multipath -t 2>/dev/null | grep -E '^\s+(polling_interval|path_grouping_policy|no_path_retry|path_checker) ' | head -4 | tr -s ' \t' ' '
+ polling_interval 5
+ path_grouping_policy "failover"
+ path_checker "tur"
+ path_grouping_policy "group_by_prio"
+$ multipath -ll >/dev/null 2>&1; echo Rückgabewert von multipath -ll: $?
+Rückgabewert von multipath -ll: 1
+# Mit Device-Mapper (nicht im Container) würde multipath -ll die Pfadgruppen je Gerät zeigen
+
+## 5. Lastverteilung: Verfahren (Konzepte)
+$ awk 'BEGIN {for (i=0;i<6;i++) printf "Anfrage %d -> Server %s\n", i+1, (i%2==0 ? "A" : "B")}'
+Anfrage 1 -> Server A
+Anfrage 2 -> Server B
+Anfrage 3 -> Server A
+Anfrage 4 -> Server B
+Anfrage 5 -> Server A
+Anfrage 6 -> Server B
+# Verfahren laut Fachwissen: roundrobin, leastconn, source (Sitzungsbindung über die Quelladresse), Gewichte (weight)
+
+## 6. HAProxy: zwei Backends, Zustandsprüfung und Ausfall eines Servers
+$ haproxy -c -f haproxy.cfg 2>&1 | tail -1
+Configuration file is valid
+$ for i in 1 2 3 4 5 6; do curl -s http://127.0.0.1:8100/; done | tr '\n' ';'; echo
+Antwort A;Antwort B;Antwort A;Antwort B;Antwort A;Antwort B;
+$ echo 'show stat' | socat stdio unix-connect:/tmp/lpic3/hap.sock | awk -F, 'NR==1 {for (i=1;i<=NF;i++) c[$i]=i} $2=="a" || $2=="b" {print $2, $(c["status"])}'
+a UP
+b DOWN
+$ for i in 1 2 3 4; do curl -s http://127.0.0.1:8100/; done | sort | uniq -c | tr -s ' '
+ 4 Antwort A
+$ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8100/
+503
+
+## 7. keepalived: VRRP mit zwei Knoten (Namensräume ka1 und ka2), virtuelle Adresse 10.77.0.100
+$ ip netns exec ka1 keepalived -t -f ka1.conf 2>&1 | wc -l | sed 's/^/Meldungen des Konfigurationstests: /'; ip netns exec ka1 keepalived -t -f ka1.conf >/dev/null 2>&1; echo Rückgabewert $?
+Meldungen des Konfigurationstests: 0
+Rückgabewert 0
+# vor dem Ausfall:
+$ bash vip.sh
+ka1: hat die virtuelle Adresse
+ka2: ohne virtuelle Adresse
+# nach dem Ausfall von ka1 (Prozess beendet):
+$ bash vip.sh
+ka1: ohne virtuelle Adresse
+ka2: hat die virtuelle Adresse
+
+## 8. Fehlersuche: DRBD- und HAProxy-Konfiguration, keepalived, tgtadm
+$ drbdadm -c falsch.conf dump 2>&1 | grep -v modinfo | head -2 | sed 's|/tmp/lpic3/||' | cut -c1-100
+falsch.res:2: Parse error: while parsing value ('Z')
+for protocol. Value is not valid.
+$ haproxy -c -f hap-falsch.cfg 2>&1 | grep -E 'ALERT' | head -1 | sed 's/([0-9]*) //'
+[ALERT]    : config : Proxy 'f': unable to find required default_backend: 'gibtsnicht'.
+$ keepalived -t -f ka-falsch.conf 2>&1 | head -1 | cut -c1-100 | sed 's|/tmp/lpic3/||'
+(ka-falsch.conf: Line 3) WARNING - interface gibtsnicht for vrrp_instance X doesn't exist
+$ tgtadm --lld iscsi --op show --mode target 2>&1 | head -1 | cut -c1-90
+tgtadm: failed to send request hdr to tgt daemon, Transport endpoint is not connected

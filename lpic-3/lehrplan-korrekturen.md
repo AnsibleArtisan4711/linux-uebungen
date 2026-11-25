@@ -1,0 +1,13 @@
+# Anmerkungen zum Lehrplan A17
+
+Beim Ausarbeiten und Testen aufgefallene Punkte. Der Lehrplan selbst wurde nach dem Excel-Lehrplan übernommen und danach **nicht** verändert; die Module 2 und 3 weichen auf Vorgabe zu 300-300 ab (siehe unten).
+
+| Nr. | Modul | Befund | Vorschlag |
+|---|---|---|---|
+| 1 | alle | **Ausführung:** Die Skripte liefen im Cloud-Container (Ubuntu 24.04.5, root, kein systemd als init, ohne Kernelmodule, ohne /dev/kvm), nicht in den Hyper-V-VMs des Labors. Nicht ausführbare Teile (FreeIPA, Kerberos-Tickets, Windows-Clients, CIFS/NFS, LUKS-Öffnen, ACME, WireGuard-Tunnel, MAC im Betrieb, Xen, KVM-VMs, Docker-Dienst, LXC, Kubernetes, Cluster-Betrieb, DRBD, iSCSI-Initiator) sind gekennzeichnet. | Auf den Labor-VMs wiederholen. |
+| 2 | alle | **Quellen und Prüfungsstand:** Gelesen wurden die Spezialisierungen von lpi.org (25.11.2026: 300, 303, 305, 306; Prüfungsziele Version 3.0) und für 300-300 die Gliederung der Ziele. Einzelziele und Gewichtungen von 303, 305 und 306 sowie das Prüfungsformat wurden nicht gelesen; die Zuordnung der Module ist eine Annahme. | Prüfungsziele auf lpi.org lesen und abgleichen. |
+| 3 | alle | **Stunden:** Die „h“-Angaben des Excel-Lehrplans sind als Unterrichtseinheiten zu 45 Minuten übernommen (114 UE); Prioritäten und die Module 1 und 4 bis 12 sind unverändert. | Klären, ob „h“ Zeitstunden bedeutet. |
+| 4 | 02 | **Abweichung vom Excel-Lehrplan (Entscheidung nach Vorgabe „300-300 statt Excel“):** Der Excel-Lehrplan nennt für Modul 2 „Mixed Environment – OpenLDAP Foundations“ (LDAP-Konzepte, OpenLDAP-Server, Schemas, ACLs, TLS, Replikation, LDAP als Auth-Backend). Die Prüfungsziele 300-300 Version 3.0 enthalten kein OpenLDAP, sondern Samba (Ziele 301 bis 304). Modul 2 behandelt deshalb Samba Basics und Active Directory Domains; der Titel und die acht Lerneinheiten wurden ersetzt (UE unverändert 10). Die Einteilung der Lerneinheiten ist meine eigene Zuordnung. | Entscheidung bestätigen; OpenLDAP-Grundlagen stehen in LPIC-2 Modul 10. |
+| 5 | 03 | **Abweichung vom Excel-Lehrplan:** Der Excel-Lehrplan nennt für Modul 3 „Samba and Windows Integration“. Das Modul folgt den Zielen 300-300 (Freigaben, Clients, FreeIPA und NFS, Ziel 305) mit neuem Titel und acht neuen Lerneinheiten (UE unverändert 10). Windows-Clients und FreeIPA konnten nicht ausgeführt werden. | Entscheidung bestätigen. |
+| 6 | 02/03 | **Umfang:** Für Samba, Active Directory, FreeIPA und NFS stehen zusammen nur 20 UE zur Verfügung; für die Ziele 301 bis 305 von 300-300 ist das knapp. | Umfang prüfen, ggf. Priorität oder Stunden anpassen. |
+| 7 | 12 | **Priorität:** Modul 12 ist Priorität 3 und entfällt bei Zeitmangel zuerst (114 UE, ohne Modul 12 106 UE). | Bei Zeitmangel weglassen. |

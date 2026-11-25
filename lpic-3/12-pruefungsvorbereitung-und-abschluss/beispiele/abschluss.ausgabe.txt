@@ -1,0 +1,92 @@
+
+## 1. Auswahl der Spezialisierung: Module und Werkzeuge im Überblick
+$ while IFS=: read m l; do fehlt=''; for c in $(echo $l | tr , ' '); do command -v $c >/dev/null || fehlt="$fehlt $c"; done; echo "Modul $m:${fehlt:- alle vorhanden}"; done < werkzeuge.txt
+Modul 2: alle vorhanden
+Modul 3: alle vorhanden
+Modul 4: alle vorhanden
+Modul 5: alle vorhanden
+Modul 6: alle vorhanden
+Modul 7: alle vorhanden
+Modul 8: alle vorhanden
+Modul 9: alle vorhanden
+Modul 10: alle vorhanden
+Modul 11: alle vorhanden
+
+## 2. Zielübersicht: Ziele je Spezialisierung (nur Themen, keine Fragen)
+300 Mixed Environments:   Samba-Grundlagen, Active-Directory-Domänen, Freigaben, Clients, FreeIPA, NFS
+303 Security:             Kryptografie und PKI, Host-Sicherheit, Netzwerksicherheit, Schwachstellenanalyse
+305 Virtualization:       Xen, KVM/QEMU, libvirt, Abbilder, Container, Provisionierung
+306 HA und Speicher:      Cluster (Corosync, Pacemaker), Quorum, Fencing, DRBD, iSCSI, Lastverteilung
+
+## 3. Prüfbefehle: ein Befehl je Dienst (Syntax prüfen, bevor man neu lädt)
+$ testparm -s smb.conf >/dev/null 2>&1 && echo 'samba:      OK'
+samba:      OK
+$ nft -c -f x.nft && echo 'nftables:   OK'
+nftables:   OK
+$ haproxy -c -f h.cfg >/dev/null 2>&1 && echo 'haproxy:    OK'
+haproxy:    OK
+$ virt-xml-validate d.xml domain >/dev/null 2>&1 && echo 'libvirt:    OK'
+libvirt:    OK
+$ cloud-init schema -c ud >/dev/null 2>&1 && echo 'cloud-init: OK'
+cloud-init: OK
+$ keepalived -t -f k.conf >/dev/null 2>&1 && echo 'keepalived: OK'
+keepalived: OK
+$ promtool check config p.yml >/dev/null 2>&1 && echo 'prometheus: OK'
+prometheus: OK
+$ qemu-img create -f qcow2 a.qcow2 8M >/dev/null && qemu-img check a.qcow2 >/dev/null 2>&1 && echo 'qemu-img:   OK'
+qemu-img:   OK
+
+## 4. Szenario Mixed Environment: Dateiserver mit Gruppenzugriff und zwei Konten
+$ testparm -s smb.conf 2>&1 | grep -E 'Loaded services|Server role'
+Loaded services file OK.
+Server role: ROLE_STANDALONE
+$ smbclient -p 4457 //127.0.0.1/projekt -U smbab%Labor1 -c 'ls' 2>&1 | grep -c 'info.txt' | sed 's/^/Mitglied von team sieht info.txt: /'
+Mitglied von team sieht info.txt: 1
+$ smbclient -p 4457 //127.0.0.1/projekt -U smbfremd%Labor2 -c 'ls' 2>&1 | grep -oE 'NT_STATUS_[A-Z_]+' | head -1
+NT_STATUS_ACCESS_DENIED
+
+## 5. Szenario Security: Zertifikat ausstellen, prüfen, Dateien überwachen
+$ openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj '/CN=Abschluss CA' -addext basicConstraints=critical,CA:TRUE 2>&1 | tail -1; echo Rückgabewert ${PIPESTATUS[0]}
+-----
+Rückgabewert 0
+$ openssl req -newkey rsa:2048 -nodes -keyout s.key -out s.csr -subj '/CN=www.lab.example' 2>&1 | tail -1; echo Rückgabewert ${PIPESTATUS[0]}
+-----
+Rückgabewert 0
+$ openssl x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out s.pem -days 7 -extfile ext.cnf 2>&1 | grep -E 'Certificate request self-signature ok|subject' | head -1 | sed 's/^/x509: /'
+x509: Certificate request self-signature ok
+$ openssl verify -CAfile ca.pem s.pem
+s.pem: OK
+$ openssl x509 -in s.pem -noout -checkhost www.lab.example
+Hostname www.lab.example does match certificate
+$ aide -c aide.conf --init 2>&1 | grep -E 'AIDE successfully'
+AIDE successfully initialized database.
+$ aide -c aide.conf --check 2>&1 | grep -E '^Changed entries|^f > '| sed 's|/tmp/lpic3/t/||; s/^f > .*: /geändert: /'
+Changed entries:
+geändert: ueb/a.txt
+
+## 6. Szenario Virtualisierung und Hochverfügbarkeit: Abbild, Domäne, Lastverteiler, Cluster-Konfiguration
+$ qemu-img create -f qcow2 -b a.qcow2 -F qcow2 o.qcow2 >/dev/null 2>&1; qemu-img info o.qcow2 | grep -E '^(backing file:|virtual size)' | sed 's|/tmp/lpic3/t/||'
+virtual size: 8 MiB (8388608 bytes)
+backing file: a.qcow2
+$ printf 'define d.xml\nstart x\nlist\n' | virsh -c test:///default 2>&1 | grep -E '^Domain|running' | tr -s ' '
+Domain 'x' defined from d.xml
+Domain 'x' started
+ 1 test running
+ 2 x running
+$ export OCF_ROOT=/usr/lib/ocf; printf '<cib crm_feature_set="3.19.0" validate-with="pacemaker-3.9" epoch="1" num_updates="0" admin_epoch="0" have-quorum="1" dc-uuid="1"><configuration><crm_config><cluster_property_set id="c"><nvpair id="o1" name="stonith-enabled" value="false"/></cluster_property_set></crm_config><nodes><node id="1" uname="n1"/></nodes><resources><primitive id="d" class="ocf" provider="pacemaker" type="Dummy"/></resources><constraints/></configuration><status><node_state id="1" uname="n1" in_ccm="true" crmd="online" join="member" expected="member" crm-debug-origin="x"/></status></cib>' > cib.xml; crm_verify -x cib.xml; echo crm_verify Rückgabewert $?
+crm_verify Rückgabewert 0
+$ crm_simulate -x cib.xml -S 2>/dev/null | sed -n '/Transition Summary/,/^$/p' | grep Start | tr -s ' '
+ * Start d ( n1 )
+
+## 7. Prüfungsstrategie: Zeitplan rechnen (selbst gewählte Werte, keine Vorgaben von LPI)
+$ awk 'BEGIN {n=40; t=120; printf "Beispiel: %d Aufgaben in %d Minuten = %.1f Minuten je Aufgabe\n", n, t, t/n}'
+Beispiel: 40 Aufgaben in 120 Minuten = 3.0 Minuten je Aufgabe
+# Eigene Regeln: schwierige Aufgaben markieren und zuletzt lösen; Befehle im Labor üben statt nur lesen; keine Prüfungsfragen sammeln
+
+## 8. Lernplan: Werkzeug, Konfigurationsdatei, Fehlerbild je Modul (eigene Notizen)
+$ awk -F'\t' 'NR>1 {n++} END {print n, "Zeilen im Lernplan"}' lernplan.tsv
+10 Zeilen im Lernplan
+$ cut -f1,4 lernplan.tsv | sed -n '2,4p'
+2	NT_STATUS_LOGON_FAILURE
+3	NT_STATUS_ACCESS_DENIED
+4	unable to get local issuer certificate

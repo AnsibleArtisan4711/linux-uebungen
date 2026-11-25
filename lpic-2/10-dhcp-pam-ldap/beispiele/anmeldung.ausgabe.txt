@@ -1,0 +1,101 @@
+
+## 1. DHCP-Server: Konfiguration prüfen
+$ dhcpd -t -cf dhcpd.conf >/dev/null 2>&1; echo Rückgabewert $?
+Rückgabewert 0
+$ dhcpd -t -cf falsch.conf 2>&1 | grep -vE 'Internet Systems|Copyright|All rights|For info|^Config file|^Database|^PID' | head -4 | sed 's|/tmp/lpic2/||'
+falsch.conf line 3: semicolon expected.
+}
+ ^
+falsch.conf line 3: unexpected end of file
+$ dhcpd -t -cf falsch.conf >/dev/null 2>&1; echo Rückgabewert $?
+Rückgabewert 1
+
+## 2. DHCP in zwei Namensräumen: Server (dhs) vergibt, Client (dhc) bekommt eine Adresse
+$ ip netns exec dhc dhclient -1 -v -lf /tmp/lpic2/c.leases -pf /tmp/lpic2/c.pid c0 2>&1 | grep -E '^DHCP' | sed 's/ (xid=.*//; s/ interval.*//'
+DHCPDISCOVER on c0 to 255.255.255.255 port 67
+DHCPOFFER of 10.70.0.100 from 10.70.0.1
+DHCPREQUEST for 10.70.0.100 on c0 to 255.255.255.255 port 67
+DHCPACK of 10.70.0.100 from 10.70.0.1
+$ ip -n dhc -br addr show c0 | awk '{print $3}'
+10.70.0.100/24
+$ ip -n dhc route | head -1
+default via 10.70.0.1 dev c0 
+$ grep -E '^lease|binding state' leases | head -2
+lease 10.70.0.100 {
+  binding state active;
+$ ip netns exec dhc dhclient -r -lf /tmp/lpic2/c.leases -pf /tmp/lpic2/c.pid c0 2>&1 | tail -1 | cut -c1-40
+Killed old client process
+
+## 3. PAM: Dienstdateien, Module, Steuerwerte (pamtester, Testkonten pamana und pamben)
+$ ls /lib/x86_64-linux-gnu/security | grep -E '^pam_(unix|deny|permit|succeed_if|listfile|limits|faillock|pwquality|access)\.so$' | tr '\n' ' '; echo
+pam_access.so pam_deny.so pam_faillock.so pam_limits.so pam_listfile.so pam_permit.so pam_pwquality.so pam_succeed_if.so pam_unix.so 
+$ ls /etc/pam.d | head -4 | tr '\n' ' '; echo
+atd chfn chpasswd chsh 
+# Benutzer pamana, Dienst lpic2-a
+successfully authenticated
+# Benutzer pamana, Dienst lpic2-b
+successfully authenticated
+# Benutzer pamben, Dienst lpic2-a
+successfully authenticated
+# Benutzer pamben, Dienst lpic2-b
+Authentication failure
+$ echo falsch | pamtester lpic2-a pamana authenticate 2>&1 | grep -o -E 'successfully authenticated|Authentication failure'
+Authentication failure
+
+## 4. PAM-Konfiguration: Aufbau einer Zeile und Fehlersuche
+$ grep -vE '^(#|$)' /etc/pam.d/common-auth | head -1 | cut -c1-70
+auth	[success=2 default=ignore]	pam_unix.so nullok
+$ echo Labor1 | pamtester lpic2-a pamana authenticate 2>&1 | grep -oE 'Module is unknown|Authentication failure|Permission denied|failed' | head -1
+Module is unknown
+
+## 5. OpenLDAP-Server (slapd) mit eigener Konfiguration auf Port 3389
+$ slaptest -f slapd.conf -u 2>&1 | tail -1
+config file testing succeeded
+$ ldapadd -x -H ldap://127.0.0.1:3389 -D cn=admin,dc=lab,dc=example -w geheim -f basis.ldif 2>&1 | grep -c 'adding new entry' | sed 's/^/neue Einträge: /'
+neue Einträge: 3
+
+## 6. LDAP-Client: Suchen, Filter, Ändern, Bind
+$ ldapsearch -x -H ldap://127.0.0.1:3389 -LLL -b dc=lab,dc=example '(uid=ana)' dn uidNumber loginShell
+dn: uid=ana,ou=people,dc=lab,dc=example
+uidNumber: 3001
+loginShell: /bin/bash
+
+$ ldapsearch -x -H ldap://127.0.0.1:3389 -LLL -s one -b ou=people,dc=lab,dc=example dn
+dn: uid=ana,ou=people,dc=lab,dc=example
+
+$ ldapsearch -x -H ldap://127.0.0.1:3389 -LLL -b dc=lab,dc=example '(&(objectClass=posixAccount)(uidNumber>=3000))' uid
+dn: uid=ana,ou=people,dc=lab,dc=example
+uid: ana
+
+$ ldapmodify -x -H ldap://127.0.0.1:3389 -D cn=admin,dc=lab,dc=example -w geheim -f mod.ldif 2>&1
+modifying entry "uid=ana,ou=people,dc=lab,dc=example"
+
+$ ldapsearch -x -H ldap://127.0.0.1:3389 -LLL -b dc=lab,dc=example '(uid=ana)' loginShell | grep loginShell
+loginShell: /bin/sh
+$ ldapwhoami -x -H ldap://127.0.0.1:3389 -D uid=ana,ou=people,dc=lab,dc=example -w Labor1
+dn:uid=ana,ou=people,dc=lab,dc=example
+$ ldapwhoami -x -H ldap://127.0.0.1:3389 -D uid=ana,ou=people,dc=lab,dc=example -w falsch 2>&1 | tail -1
+ldap_bind: Invalid credentials (49)
+$ ldapsearch -x -H ldap://127.0.0.1:3389 -LLL -b dc=lab,dc=example '(uid=ana)' userPassword | grep -c userPassword | sed 's/^/userPassword für anonyme Abfrage sichtbar (Anzahl): /'
+userPassword für anonyme Abfrage sichtbar (Anzahl): 0
+
+## 7. Anmeldeintegration: NSS und PAM mit LDAP
+$ grep -E '^(passwd|group|shadow):' /etc/nsswitch.conf
+passwd:         files
+group:          files
+shadow:         files
+$ ls /lib/x86_64-linux-gnu/security | grep -cE 'ldap|sss' | sed 's/^0$/kein pam_ldap und kein pam_sss installiert (nicht ausgeführt)/'
+kein pam_ldap und kein pam_sss installiert (nicht ausgeführt)
+$ command -v sssd nslcd || echo 'weder sssd noch nslcd installiert (nicht ausgeführt)'
+weder sssd noch nslcd installiert (nicht ausgeführt)
+# Beispielzeile, nicht ausgeführt: passwd: files ldap   (NSS)   und   auth sufficient pam_ldap.so   (PAM)
+
+## 8. Fehlersuche: typische LDAP-Fehler
+$ ldapsearch -x -H ldap://127.0.0.1:3389 -LLL -b dc=nichtda,dc=example '(uid=ana)' 2>&1 | tail -1
+No such object (32)
+$ ldapadd -x -H ldap://127.0.0.1:3389 -D cn=admin,dc=lab,dc=example -w geheim -f basis.ldif 2>&1 | grep -E 'Already exists' | head -1 | sed 's/.*\(Already exists.*\)/\1/'
+Already exists (68)
+$ ldapadd -x -H ldap://127.0.0.1:3389 -D cn=admin,dc=lab,dc=example -w falsch -f basis.ldif 2>&1 | tail -1
+ldap_bind: Invalid credentials (49)
+$ ldapsearch -x -H ldap://127.0.0.1:3390 -b dc=lab,dc=example 2>&1 | tail -1
+ldap_sasl_bind(SIMPLE): Can't contact LDAP server (-1)

@@ -1,0 +1,104 @@
+
+## 1. Host-Härtung: Kernel-Parameter und Rechte lesen
+$ sysctl kernel.randomize_va_space fs.protected_symlinks fs.protected_hardlinks kernel.kptr_restrict net.ipv4.conf.all.rp_filter 2>&1 | tr -s ' '
+kernel.randomize_va_space = 2
+fs.protected_symlinks = 0
+fs.protected_hardlinks = 1
+kernel.kptr_restrict = 0
+net.ipv4.conf.all.rp_filter = 0
+$ find /usr/bin /usr/sbin -xdev -perm -4000 -type f 2>/dev/null | wc -l | sed 's|^|SUID-Programme in /usr/bin und /usr/sbin: |'; find /usr/bin -xdev -perm -4000 -type f -name 'su' -o -xdev -perm -4000 -type f -name 'passwd' | sed 's|.*/||' | sort | tr '\n' ' '; echo
+SUID-Programme in /usr/bin und /usr/sbin: 14
+passwd su 
+$ awk -F: '$2 == "" {print $1}' /etc/shadow | wc -l | sed 's|^|Konten ohne Kennwort in /etc/shadow: |'
+Konten ohne Kennwort in /etc/shadow: 0
+$ passwd -S root 2>&1 | cut -d' ' -f1,2
+root P
+
+## 2. Secure Boot und Integrität: Prüfwerkzeuge
+$ [ -d /sys/firmware/efi ] && echo 'UEFI aktiv' || echo 'kein /sys/firmware/efi: kein UEFI, Secure Boot nicht prüfbar'
+kein /sys/firmware/efi: kein UEFI, Secure Boot nicht prüfbar
+$ [ -e /sys/kernel/security/ima ] && echo 'IMA vorhanden' || echo 'keine IMA-Schnittstelle im Kernel (nicht ausgeführt)'
+keine IMA-Schnittstelle im Kernel (nicht ausgeführt)
+$ sha256sum -c summen.sha256
+wichtig.txt: OK
+$ sha256sum -c summen.sha256 2>&1 | head -2
+wichtig.txt: FAILED
+sha256sum: WARNING: 1 computed checksum did NOT match
+
+## 3. Host-Einbruchserkennung mit AIDE (eigene Konfiguration und Datenbank)
+$ aide -c aide.conf --init 2>&1 | grep -E 'AIDE successfully|Number of entries' | sed 's/^ *//'
+AIDE successfully initialized database.
+Number of entries:	3
+$ aide -c aide.conf --check 2>&1 | grep -E 'found NO differences|Number of entries' | sed 's/^ *//'
+AIDE found NO differences between database and filesystem. Looks okay!!
+Number of entries:	3
+$ aide -c aide.conf --check 2>&1 | grep -E '^(Added|Removed|Changed) (entries|files)|Total number|^(f|d)[-+. ]' | sed 's/^ *//' | head -8
+Total number of entries:	3
+Added entries:
+f+++++++++++++++++: /tmp/lpic3/ueberwacht/c.txt
+Removed entries:
+f-----------------: /tmp/lpic3/ueberwacht/b.txt
+Changed entries:
+f > ...     H     : /tmp/lpic3/ueberwacht/a.txt
+
+## 4. Audit-Rahmenwerk: Werkzeuge und Auswertung einer Beispieldatei
+$ auditctl -s 2>&1 | head -1 | cut -c1-80
+enabled 0
+$ ausearch -if audit.log -k passwd-lesen -i 2>&1 | grep -c '^type=SYSCALL' | sed 's/^/Systemaufrufe mit Schlüssel passwd-lesen: /'
+Systemaufrufe mit Schlüssel passwd-lesen: 2
+$ ausearch -if audit.log -m USER_LOGIN -i 2>&1 | grep -oE 'res=[a-z]+'
+res=failed
+$ aureport -if audit.log --summary -i 2>&1 | grep -E 'Number of (events|failed syscalls|failed logins)' | sed 's/^ *//'
+Number of failed logins: 1
+Number of failed syscalls: 1
+Number of events: 3
+$ grep -c '^-' audit.rules | sed 's/^/Regeln in audit.rules: /'; command -v augenrules auditd | sed 's|.*/||' | tr '\n' ' '; echo
+Regeln in audit.rules: 3
+augenrules auditd 
+
+## 5. Ressourcenkontrolle: ulimit, prlimit und cgroups
+$ (ulimit -n 64; ulimit -n)
+64
+$ prlimit --nofile --pid $$ | tail -1 | awk '{print $1, "weich/hart gesetzt"}'
+NOFILE weich/hart gesetzt
+$ cat /proc/self/cgroup | head -1 | cut -c1-40; ls /sys/fs/cgroup | head -3 | tr '\n' ' '; echo
+9:name=systemd:/
+blkio cpu cpuacct 
+# Grenzen für Gruppen (memory.max, cpu.max) setzt man im Betrieb mit systemd (MemoryMax=, CPUQuota=) oder in cgroup v2; im Container nicht ausgeführt
+$ command -v systemd-run >/dev/null && echo 'systemd-run vorhanden; ohne laufendes systemd nicht ausgeführt'
+systemd-run vorhanden; ohne laufendes systemd nicht ausgeführt
+
+## 6. Discretionary Access Control: Rechte, ACLs, Attribute, Capabilities
+$ chmod 640 dac/fest.txt; ls -l dac/fest.txt | cut -c1-10; umask
+-rw-r-----
+0022
+$ setfacl -m u:nobody:r dac/fest.txt; getfacl -p dac/fest.txt 2>/dev/null | grep -E '^(user:nobody|mask)'
+user:nobody:r--
+mask::r--
+$ chattr +i dac/fest.txt; lsattr dac/fest.txt | cut -c1-8; echo y >> dac/fest.txt
+----i---
+bash: line 1: dac/fest.txt: Operation not permitted
+$ setcap cap_net_raw+ep dac/ping-kopie; getcap dac/ping-kopie | sed 's|dac/||'
+ping-kopie cap_net_raw=ep
+$ setcap -r dac/ping-kopie; getcap dac/ping-kopie | wc -l | sed 's/^/Dateien mit Capabilities nach dem Entfernen: /'
+Dateien mit Capabilities nach dem Entfernen: 0
+
+## 7. Mandatory Access Control: AppArmor und SELinux prüfen
+$ apparmor_parser -Q -p profil >/dev/null 2>&1; echo Syntaxprüfung Rückgabewert $?
+Syntaxprüfung Rückgabewert 0
+$ aa-status 2>&1 | head -1 | cut -c1-70
+apparmor not present.
+$ getenforce 2>&1 | head -1; sestatus 2>&1 | head -1 | cut -c1-60
+Disabled
+SELinux status:                 disabled
+$ ls /sys/kernel/security/apparmor 2>&1 | head -1 | cut -c1-60
+ls: cannot access '/sys/kernel/security/apparmor': No such f
+
+## 8. Fehlersuche: Konfigurationsfehler und Rechteprobleme
+$ aide -c aide-falsch.conf --check 2>&1 | head -2 | cut -c1-110 | sed 's|/tmp/lpic3/||'
+  ERROR: aide-falsch.conf:1: group 'nichtda' is not defined (line: 'Regel = p+u+g+nichtda')
+$ apparmor_parser -Q -p profil-falsch >/dev/null 2>&1; echo Rückgabewert $?; apparmor_parser -Q -p profil-falsch 2>&1 | grep -iE 'syntax|error|parse' | head -1 | cut -c1-90
+Rückgabewert 1
+AppArmor parser error for profil-falsch in profile profil-falsch at line 3: missing an end
+$ sysctl -w nicht.vorhanden=1 2>&1 | head -1
+sysctl: cannot stat /proc/sys/nicht/vorhanden: No such file or directory

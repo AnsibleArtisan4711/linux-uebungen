@@ -1,0 +1,70 @@
+
+## 1. Dateisystem anlegen und prüfen
+$ mkfs.ext4 -q -L uebung /dev/loop0
+$ e2fsck -fn /dev/loop0 2>&1 | tail -2 | sed 's|/dev/loop[0-9]*|LOOP|'
+Pass 5: Checking group summary information
+uebung: 11/8192 files (9.1% non-contiguous), 1549/8192 blocks
+$ tune2fs -l /dev/loop0 | grep -E '^(Filesystem volume name|Filesystem state|Block size|Mount count)'
+Filesystem volume name:   uebung
+Filesystem state:         clean
+Block size:               4096
+Mount count:              0
+
+## 2. Einhängen mit Optionen
+$ mount -o noexec,nosuid /dev/loop0 mnt
+$ findmnt -n -o OPTIONS /tmp/lpic1/mnt
+rw,nosuid,noexec,relatime
+$ /tmp/lpic1/mnt/prog.sh
+bash: line 1: /tmp/lpic1/mnt/prog.sh: Permission denied
+$ mount -o remount,ro,exec /dev/loop0 mnt
+$ touch /tmp/lpic1/mnt/neu.txt
+touch: cannot touch '/tmp/lpic1/mnt/neu.txt': Read-only file system
+$ findmnt -n -o OPTIONS /tmp/lpic1/mnt
+ro,relatime
+$ mount -o remount,rw /dev/loop0 mnt
+
+## 3. Belegung
+$ df -h /tmp/lpic1/mnt | awk 'NR==2 {print $2, $3, $4, $5}'
+26M 8.1M 16M 34%
+$ df -i /tmp/lpic1/mnt | awk 'NR==2 {print $2, $3}'
+8192 13
+$ du -sh mnt/gross.bin | cut -f1
+8.0M
+
+## 4. Rechte und Besitzer
+$ chmod 640 mnt/team/datei
+$ stat -c '%A %a %U:%G' mnt/team/datei
+-rw-r----- 640 root:root
+$ chmod u=rwx,g=rx,o= mnt/team
+$ stat -c '%A %a' mnt/team
+drwxr-x--- 750
+$ umask; (umask 077; touch mnt/privat; stat -c '%a' mnt/privat)
+0022
+600
+$ chmod g+s mnt/team
+$ stat -c '%A' mnt/team
+drwxr-s---
+$ chmod 1777 mnt/tmp
+$ stat -c '%A' mnt/tmp
+drwxrwxrwt
+$ chown nobody:nogroup mnt/team/datei
+$ stat -c '%U:%G' mnt/team/datei
+nobody:nogroup
+$ find mnt -perm /6000 -o -perm -1000 | sort
+mnt/team
+mnt/tmp
+
+## 5. Links und Dateisystemhierarchie
+$ stat -c '%i %h %F: %N' mnt/original mnt/hart mnt/weich
+18 2 regular file: 'mnt/original'
+18 2 regular file: 'mnt/hart'
+19 1 symbolic link: 'mnt/weich' -> 'original'
+$ cat mnt/hart; cat mnt/weich 2>&1 | cut -c1-60
+daten
+cat: mnt/weich: No such file or directory
+$ for d in /bin /boot /dev /etc /home /lib /media /mnt /opt /proc /root /run /sbin /srv /sys /tmp /usr /var; do [ -e $d ] && printf '%s ' $d; done; echo
+/bin /boot /dev /etc /home /lib /media /mnt /opt /proc /root /run /sbin /srv /sys /tmp /usr /var 
+$ readlink /bin; command -v find
+usr/bin
+/usr/bin/find
+$ umount mnt

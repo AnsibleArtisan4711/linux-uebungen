@@ -1,0 +1,78 @@
+
+## 1. Samba-Überblick: Programme und Konfigurationsprüfung
+$ smbd -V; command -v smbd nmbd smbclient smbpasswd testparm pdbedit | sed 's|.*/||' | tr '\n' ' '; echo
+Version 4.19.5-Ubuntu
+smbd nmbd smbclient smbpasswd testparm pdbedit 
+
+## 2. smb.conf: Konfiguration schreiben und prüfen
+$ testparm -s smb.conf 2>&1 | grep -E 'Loaded services|Server role|^\[' 
+Loaded services file OK.
+Server role: ROLE_STANDALONE
+[global]
+[daten]
+[nur-lesen]
+$ testparm -s falsch.conf 2>&1 | grep -iE 'unknown parameter|invalid|ERROR' | head -2 | sed 's|/tmp/lpic2/||'
+Unknown parameter encountered: "workgrop"
+Ignoring unknown parameter "workgrop"
+$ testparm -sv smb.conf 2>/dev/null | grep -E '^\s*(map to guest|server min protocol|server signing|ntlm auth) ' | sed 's/^ *//'
+	map to guest = Never
+	ntlm auth = ntlmv2-only
+	server min protocol = SMB2_02
+	server signing = default
+
+## 3. Benutzer und Rechte: Linux-Konto und Samba-Kennwort getrennt
+$ useradd -M -s /usr/sbin/nologin smbana; id -un smbana
+smbana
+$ printf 'Labor1\nLabor1\n' | smbpasswd -c smb.conf -a -s smbana
+Added user smbana.
+$ pdbedit -s smb.conf -L | cut -d: -f1,2
+smbana:30033
+
+## 4. smbd starten (Port 4455) und mit dem Client prüfen
+$ smbclient -p 4455 -L 127.0.0.1 -U smbana%Labor1 2>&1 | grep -E 'daten|nur-lesen' | awk '{print $1, $2}'
+daten Disk
+nur-lesen Disk
+$ smbclient -p 4455 //127.0.0.1/daten -U smbana%Labor1 -c 'ls' 2>&1 | grep -E 'datei.txt' | awk '{print $1}'
+datei.txt
+$ smbclient -p 4455 //127.0.0.1/daten -U smbana%Labor1 -c 'put smb.conf neu.txt; ls' 2>&1 | grep -cE 'neu.txt' | sed 's/^/Zeilen mit neu.txt: /'
+Zeilen mit neu.txt: 2
+$ smbclient -p 4455 //127.0.0.1/daten -U smbana%Labor1 -c 'mkdir unter; ls' 2>&1 | grep -E ' unter' | awk '{print $1, $2}'
+unter D
+
+## 5. Zugriff verweigern: falsches Kennwort, unbekannte Freigabe, Benutzer nicht erlaubt
+$ smbclient -p 4455 //127.0.0.1/daten -U smbana%falsch -c ls 2>&1 | head -1
+session setup failed: NT_STATUS_LOGON_FAILURE
+$ smbclient -p 4455 //127.0.0.1/gibtsnicht -U smbana%Labor1 -c ls 2>&1 | head -1
+tree connect failed: NT_STATUS_BAD_NETWORK_NAME
+$ smbclient -p 4455 //127.0.0.1/nur-lesen -U smbana%Labor1 -c 'put smb.conf x.txt' 2>&1 | grep -E 'NT_STATUS' | head -1 | sed 's/.*\(NT_STATUS[A-Z_]*\).*/\1/'
+NT_STATUS_ACCESS_DENIED
+$ smbclient -p 4455 //127.0.0.1/daten -U smbana%Labor1 -c ls 2>&1 | head -1
+session setup failed: NT_STATUS_ACCOUNT_DISABLED
+
+## 6. Samba-Wartung: Verbindungen und Sperren
+$ smbstatus -b 2>&1 | grep -E 'Samba version|Username'
+Samba version 4.19.5-Ubuntu
+PID     Username     Group        Machine                                   Protocol Version  Encryption           Signing              
+$ ls /tmp/lpic2/lock | tr '\n' ' ' | cut -c1-50; echo
+brlock.tdb epmdb.tdb gencache.tdb leases.tdb locki
+
+
+## 7. NFS: Exportliste (Server im Kernel fehlt: nur die Verwaltung der Exportliste wird geprüft)
+$ cat /proc/filesystems | grep -c nfs | sed 's/^0$/kein NFS-Treiber im Kernel (weder Server noch Client)/'
+kein NFS-Treiber im Kernel (weder Server noch Client)
+$ exportfs -o rw,sync,no_subtree_check 127.0.0.1:/tmp/lpic2/nfsroot 2>&1; exportfs -v | sed 's|/tmp/lpic2|<Sandkasten>|'
+<Sandkasten>/nfsroot
+		127.0.0.1(sync,wdelay,hide,no_subtree_check,sec=sys,rw,root_squash,no_all_squash)
+$ exportfs -u 127.0.0.1:/tmp/lpic2/nfsroot; exportfs -v | wc -l | sed 's/^/Exporte nach dem Aufheben: /'
+Exporte nach dem Aufheben: 0
+$ awk '{print $1, $2}' exports
+/srv/daten 192.0.2.0/24(rw,sync,root_squash,no_subtree_check)
+/srv/lesen *(ro,all_squash)
+$ showmount -e 127.0.0.1 2>&1 | head -1 | cut -c1-70
+clnt_create: RPC: Unable to receive
+$ command -v mount.nfs mount.cifs rpcinfo | sed 's|.*/||' | tr '\n' ' '; echo
+mount.nfs rpcinfo 
+
+## 8. Fehlersuche: Konfiguration, Rechte, Protokolle
+$ grep -c . /tmp/lpic2/log.smbd | sed 's/^[0-9]*$/Protokolldatei log.smbd ist vorhanden/'
+Protokolldatei log.smbd ist vorhanden

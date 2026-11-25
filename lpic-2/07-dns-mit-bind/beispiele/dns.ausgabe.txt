@@ -1,0 +1,102 @@
+
+## 1. DNS-Grundlagen: Datensätze und Abfrage der Standardwerkzeuge
+$ getent hosts localhost | head -1
+127.0.0.1       localhost
+$ dig -v 2>&1
+DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu
+$ dig +short -t A example.invalid @127.0.0.1 -p 5399 +time=1 +tries=1 2>&1 | head -1
+;; communications error to 127.0.0.1#5399: connection refused
+
+## 2. BIND installieren und Aufbau: Pakete und Dateien
+$ command -v named rndc named-checkconf named-checkzone dig | sed 's|.*/||' | tr '\n' ' '; echo
+named rndc named-checkconf named-checkzone dig 
+$ ls /etc/bind/named.conf /etc/bind/named.conf.options /etc/bind/named.conf.local
+/etc/bind/named.conf
+/etc/bind/named.conf.local
+/etc/bind/named.conf.options
+$ named-checkconf -p /etc/bind/named.conf >/dev/null 2>&1 && echo 'Standardkonfiguration in Ordnung'
+Standardkonfiguration in Ordnung
+
+## 3. Zonendatei: Primärserver für lab.example
+$ named-checkzone lab.example p1/lab.example.zone
+zone lab.example/IN: loaded serial 2026112501
+OK
+$ named-checkzone 2.0.192.in-addr.arpa p1/2.0.192.in-addr.arpa.zone
+zone 2.0.192.in-addr.arpa/IN: loaded serial 2026112501
+OK
+$ named-checkzone lab.example p1/kaputt.zone 2>&1 | head -2
+dns_rdata_fromtext: p1/kaputt.zone:3: near '192.0.2.300': bad dotted quad
+zone lab.example/IN: loading from master file p1/kaputt.zone failed: bad dotted quad
+
+## 4. Primärserver starten (Port 5301) und abfragen
+$ named-checkconf p1/named.conf && echo Konfiguration-OK
+Konfiguration-OK
+$ dig +short @127.0.0.1 -p 5301 www.lab.example A
+192.0.2.20
+$ dig +short @127.0.0.1 -p 5301 web.lab.example CNAME
+www.lab.example.
+$ dig +short @127.0.0.1 -p 5301 lab.example MX
+10 mail.lab.example.
+$ dig +short @127.0.0.1 -p 5301 -x 192.0.2.20
+www.lab.example.
+$ dig @127.0.0.1 -p 5301 nichtda.lab.example A | grep -E 'status:' | sed 's/.*status: \([A-Z]*\).*/Status: \1/'
+Status: NXDOMAIN
+$ dig @127.0.0.1 -p 5301 www.lab.example A | grep -oE 'flags: [a-z ]+' 
+flags: qr aa rd
+
+## 5. Zonenübertragung: Zweitserver (Port 5302)
+$ dig +short @127.0.0.1 -p 5302 www.lab.example A
+192.0.2.20
+$ dig +short @127.0.0.1 -p 5302 lab.example SOA | awk '{print $3}' | sed 's/^/Seriennummer am Zweitserver: /'
+Seriennummer am Zweitserver: 2026112501
+$ dig @127.0.0.1 -p 5301 lab.example AXFR | grep -c 'IN' | sed 's/^/Datensätze in der Übertragung: /'
+Datensätze in der Übertragung: 10
+$ ls p2 | tr '\n' ' '; echo
+lab.example.sec named.conf 
+
+## 6. Cache und Weiterleitung: Zwischenspeicher-Server auf Port 5303 leitet an 5301 weiter
+$ named-checkconf p3/named.conf && echo Konfiguration-OK
+Konfiguration-OK
+$ dig @127.0.0.1 -p 5303 www.lab.example A +noall +answer +comments | grep -E 'flags|IN' | sed 's/;; .*flags: \([a-z ]*\);.*/flags: \1/'
+flags: qr rd ra
+; EDNS: version: 0, flags:; udp: 1232
+www.lab.example.	3600	IN	A	192.0.2.20
+$ dig @127.0.0.1 -p 5303 www.lab.example A +noall +answer | awk '{print "TTL im Cache:", $2}'
+TTL im Cache: 3598
+$ dig @127.0.0.1 -p 5303 www.lab.example A +noall +answer | awk '{print ($2 < 3600 ? "aus dem Cache (TTL < 3600)" : "frisch")}'
+aus dem Cache (TTL < 3600)
+
+## 7. Zonenänderung und Benachrichtigung
+$ named-checkzone lab.example p1/lab.example.zone | tail -1
+OK
+$ rndc -h 2>&1 | head -1 | cut -c1-40
+Usage: rndc [-b address] [-c config] [-s
+$ dig +short @127.0.0.1 -p 5301 www.lab.example A
+192.0.2.21
+$ dig +short @127.0.0.1 -p 5302 www.lab.example A
+192.0.2.21
+
+## 8. DNSSEC-Grundlagen: Schlüssel erzeugen und Zone signieren (Schlüsselnummern sind zufällig)
+$ dnssec-keygen -a ECDSAP256SHA256 -f KSK -n ZONE lab.example 2>/dev/null | sed -E 's/\+013\+[0-9]+/+013+<Nummer>/'
+Klab.example.+013+<Nummer>
+$ dnssec-keygen -a ECDSAP256SHA256 -n ZONE lab.example 2>/dev/null | sed -E 's/\+013\+[0-9]+/+013+<Nummer>/'
+Klab.example.+013+<Nummer>
+$ ls | grep -c '^Klab.example.*key' | sed 's/^/öffentliche Schlüsseldateien: /'
+öffentliche Schlüsseldateien: 2
+$ dnssec-signzone -S -o lab.example -K . -N increment lab.example.zone 2>&1 | tail -2
+                            ZSKs: 1 active, 0 stand-by, 0 revoked
+lab.example.zone.signed
+$ grep -c RRSIG lab.example.zone.signed | sed 's/^/Zeilen mit RRSIG: /'
+Zeilen mit RRSIG: 22
+$ grep -c DNSKEY lab.example.zone.signed | sed 's/^/Zeilen mit DNSKEY: /'
+Zeilen mit DNSKEY: 5
+$ ls dsset-lab.example. | sed 's/^/DS-Datei für die übergeordnete Zone: /'
+DS-Datei für die übergeordnete Zone: dsset-lab.example.
+
+## 9. Testen und Fehlersuche: dig, host, named-checkconf
+$ host -p 5301 www.lab.example 127.0.0.1 2>&1 | tail -1
+www.lab.example has address 192.0.2.21
+$ dig @127.0.0.1 -p 5301 www.fremd.example A | grep -E 'status:' | sed 's/.*status: \([A-Z]*\).*/Status ohne Zone und ohne Rekursion: \1/'
+Status ohne Zone und ohne Rekursion: REFUSED
+$ dig +time=1 +tries=1 @127.0.0.1 -p 5399 www.lab.example 2>&1 | grep -E 'no servers|timed out' | head -1
+;; no servers could be reached

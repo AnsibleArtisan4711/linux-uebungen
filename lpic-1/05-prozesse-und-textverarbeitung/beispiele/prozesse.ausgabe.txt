@@ -1,0 +1,67 @@
+
+## 1. Prozesse auflisten
+$ ps -o stat=,ni=,comm= -p $P
+S      0 sleep
+$ pgrep -c -x sleep
+1
+
+## 2. Signale: anhalten, fortsetzen, beenden
+$ kill -STOP $P
+$ ps -o stat= -p $P
+T
+$ kill -CONT $P
+$ ps -o stat= -p $P
+S
+$ kill -TERM $P
+Rückgabewert 143 (128+15=143 bedeutet: durch SIGTERM beendet)
+$ kill -l TERM; kill -l 9; kill -l 18
+15
+KILL
+CONT
+
+## 3. Jobsteuerung in einer Shell mit set -m
+[1]-  Running                 sleep 100 &
+[2]+  Running                 sleep 100 &
+[1]-  Terminated              sleep 100
+[2]+  Running                 sleep 100 &
+
+## 4. Prioritäten
+$ ps -o ni=,comm= -p $Q
+ 10 sleep
+$ renice -n 15 -p $Q | sed "s/^[0-9]*/PID/"
+PID (process ID) old priority 10, new priority 15
+$ ps -o ni=,comm= -p $Q
+ 15 sleep
+
+## 5. grep und reguläre Ausdrücke
+$ grep -c 'Failed' server.log
+2
+$ grep -E 'Failed|Accepted' server.log | grep -oE 'for [a-z]+ from [0-9.]+'
+for root from 10.0.0.5
+for ana from 10.0.0.5
+for ana from 10.0.0.9
+$ grep -E '^Nov 25 09:0[12]:[0-9]{2} web01 sshd' server.log | wc -l
+3
+$ grep -v sshd server.log | cut -c1-40
+Nov 25 09:03:02 web01 cron[900]: (root) 
+
+## 6. sed und awk
+$ sed -n '2p' server.log | cut -c1-60
+Nov 25 09:01:15 web01 sshd[811]: Failed password for ana fro
+$ sed 's/10\.0\.0\./NETZ./' server.log | head -1 | cut -c40-90
+ password for root from NETZ.5 port 4022
+$ awk '/Failed/ {n[$11]++} END {for (k in n) print k, n[k]}' server.log
+10.0.0.5 2
+$ awk '{print $5}' server.log | sort | uniq -c | sort -rn
+      2 sshd[811]:
+      1 sshd[812]:
+      1 cron[900]:
+
+## 7. vi im Stapelbetrieb (ex-Modus)
+$ ex -s notiz.txt <<'VI'
+%s/alt/neu/g
+2d
+wq
+VI
+cat notiz.txt
+neu eins

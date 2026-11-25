@@ -1,0 +1,82 @@
+
+## 1. Netzwerk-Härtung: Kernel-Parameter und lauschende Dienste
+$ sysctl net.ipv4.tcp_syncookies net.ipv4.conf.all.accept_redirects net.ipv4.conf.all.send_redirects net.ipv4.icmp_echo_ignore_broadcasts 2>&1 | tr -s ' '
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.accept_redirects = 1
+net.ipv4.conf.all.send_redirects = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+$ ip netns exec ns6s ss -ltn | awk 'NR>1 {print $4}' | tr '\n' ' '; echo
+10.60.0.1:8080 
+
+## 2. Paketfilter: Server mit Standard-Verwerfen, Ausnahme für Port 8080 und Ping mit Begrenzung
+$ ip netns exec ns6s nft -c -f fw.nft && echo Syntax-OK
+Syntax-OK
+$ ip netns exec ns6c curl -s -o /dev/null -w '%{http_code}\n' --max-time 3 http://10.60.0.1:8080/
+200
+$ ip netns exec ns6c curl -s -o /dev/null -w '%{http_code}\n' --max-time 2 http://10.60.0.1:8081/ ; echo curl-Rückgabewert $?
+000
+curl-Rückgabewert 28
+$ ip netns exec ns6c ping -c3 -i 0.2 -W1 10.60.0.1 | grep transmitted | sed 's/, time.*//'
+3 packets transmitted, 3 received, 0% packet loss
+$ ip netns exec ns6s nft list chain inet filter input | grep -E 'policy|dport|limit|drop' | sed 's/^\s*//'
+type filter hook input priority filter; policy drop;
+tcp dport 8080 ip saddr 10.60.0.0/24 accept
+icmp type echo-request limit rate 5/second burst 5 packets accept
+counter packets 2 bytes 120 drop comment "verworfen"
+$ ip netns exec ns6s nft list chain inet filter input | awk '/drop comment/ {for (i=1;i<=NF;i++) if ($i=="packets") print ($(i+1)>0 ? "Zähler der Verwerfen-Regel steht über 0: ja" : "Zähler der Verwerfen-Regel steht über 0: nein")}'
+Zähler der Verwerfen-Regel steht über 0: ja
+
+## 3. Netzwerk-IDS mit Suricata: Mitschnitt auslesen und eine eigene Regel anwenden
+$ suricata -T -S lokal.rules -c /etc/suricata/suricata.yaml 2>&1 | grep -E 'Configuration provided was successfully loaded|ERROR|Error' | head -1 | sed 's/^[0-9\/ :-]*- <[A-Za-z]*> - //'
+i: suricata: Configuration provided was successfully loaded. Exiting.
+$ grep -c . out/fast.log | sed 's/^/Alarme: /'; sed 's/^.*\[\*\*\] \[[0-9:]*\] //; s/ \[\*\*\].*//' out/fast.log
+Alarme: 1
+LAB Zugriff auf /geheim
+$ grep -o '"event_type":"[a-z]*"' out/eve.json | sort | uniq -c | sort -k1,1nr -k2 | head -3 | tr -s ' '
+ 2 "event_type":"fileinfo"
+ 2 "event_type":"flow"
+ 2 "event_type":"http"
+
+## 4. VPN: WireGuard-Schlüssel erzeugen und Konfiguration prüfen
+$ ip link add wg0 type wireguard 2>&1 | head -1
+Error: Unknown device type.
+$ wc -c < pub.key | sed 's/^/Länge des öffentlichen Schlüssels (mit Zeilenende): /'
+Länge des öffentlichen Schlüssels (mit Zeilenende): 45
+$ wg-quick strip ./wg0.conf | grep -vE 'PrivateKey|PresharedKey|PublicKey' | tr '\n' ';'; echo
+[Interface];ListenPort = 51820;[Peer];AllowedIPs = 10.99.0.2/32;;
+$ openvpn --version | head -1 | cut -d' ' -f1,2
+OpenVPN 2.6.19
+
+## 5. Sicheres Routing: Weiterleitung, Quelladressprüfung, Anti-Spoofing-Regel
+$ ip netns exec ns6s sysctl -n net.ipv4.ip_forward net.ipv4.conf.all.rp_filter | tr '\n' ' '; echo
+0 0 
+$ ip netns exec ns6s sysctl -n net.ipv4.conf.all.rp_filter
+1
+$ ip netns exec ns6s nft -c -f antispoof.nft && echo Syntax-OK
+Syntax-OK
+
+## 6. Typische Angriffe: Anmeldeversuche erkennen (fail2ban-regex)
+$ fail2ban-regex auth.log 'Failed password for \S+ from <HOST> port' 2>&1 | grep -E '^Lines|Failregex'
+Failregex: 3 total
+Lines: 4 lines, 0 ignored, 3 matched, 1 missed
+$ awk '/Failed password/ {a[$11]++} END {for (i in a) print i, a[i]}' auth.log | sort
+192.0.2.5 2
+192.0.2.6 1
+
+## 7. Schwachstellenanalyse: Portscan und Diensterkennung mit nmap
+$ ip netns exec ns6c nmap -sT -sV -p 8079-8081 --open 10.60.0.1 2>&1 | grep -E '^[0-9]+/tcp' | sed 's/ *(Python.*//' | tr -s ' '
+8080/tcp open http SimpleHTTPServer 0.6
+$ ip netns exec ns6c nmap -sn 10.60.0.1 2>&1 | grep -E 'Host is up|Nmap done' | sed 's/ (.*//; s/ scanned in.*//' | head -2
+Host is up
+Nmap done: 1 IP address
+
+## 8. Fehlersuche: nftables-Syntax, Suricata-Regel, WireGuard-Konfiguration, geschlossener Port
+$ nft -c -f falsch.nft 2>&1 | head -1 | sed 's|/tmp/lpic3/||'
+falsch.nft:3:23-23: Error: syntax error, unexpected newline
+$ suricata -T -S kaputt.rules -c /etc/suricata/suricata.yaml 2>&1 | grep -iE 'error|invalid' | head -1 | sed 's/^[0-9\/ :-]*- <[A-Za-z]*> - //' | cut -c1-90
+E: detect: error parsing signature "alert http any any -> any any (msg:"kaputt"; content:"
+$ echo nichtgueltig | wg pubkey 2>&1; echo Rückgabewert ${PIPESTATUS[1]}
+wg: Key is not the correct length or format
+Rückgabewert 1
+$ ip netns exec ns6c curl -s -o /dev/null --max-time 2 http://10.60.0.1:8099/; echo curl-Rückgabewert $?
+curl-Rückgabewert 7

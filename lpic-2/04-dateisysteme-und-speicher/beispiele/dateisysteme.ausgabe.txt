@@ -1,0 +1,91 @@
+
+## 1. Dateisysteme anlegen: ext4 und XFS auf Loop-Geräten
+$ mkfs.ext4 -q -L ext-daten /dev/loop0 && mkfs.xfs -q -L xfs-daten /dev/loop1 && echo angelegt
+angelegt
+$ blkid -s LABEL -s TYPE /dev/loop0 /dev/loop1 | sed 's|/dev/loop[0-9]*|LOOP|'
+LOOP: LABEL="ext-daten" TYPE="ext4"
+LOOP: LABEL="xfs-daten" TYPE="xfs"
+$ lsblk -no NAME,SIZE /dev/loop0 /dev/loop1 | sed 's/loop[0-9]*/LOOP/'
+LOOP   64M
+LOOP  320M
+
+## 2. Einhängen und Optionen
+$ for m in e x; do findmnt -n -o FSTYPE,OPTIONS /tmp/lpic2/$m | cut -c1-50; done
+ext4   rw,relatime
+xfs    rw,nodev,noatime,inode64,logbufs=8,logbsize
+$ df -hT e x | awk 'NR>1 {print $2, $3}'
+ext4 56M
+xfs 256M
+
+## 3. Wartung: Kontrollen, Parameter, Vergrößern
+$ e2fsck -fn /dev/loop0 2>&1 | tail -1 | sed 's|^[a-z-]*: ||'
+11/16384 files (9.1% non-contiguous), 2065/16384 blocks
+$ tune2fs -l /dev/loop0 | grep -E '^(Filesystem features|Reserved block count)' | cut -c1-70
+Filesystem features:      has_journal ext_attr resize_inode dir_index 
+Reserved block count:     819
+$ tune2fs -m 1 /dev/loop0 | tail -1
+Setting reserved blocks percentage to 1% (163 blocks)
+$ xfs_repair -n /dev/loop1 2>&1 | grep -iE 'phase 1|No modify|done' | head -2
+Phase 1 - find and verify superblock...
+No modify flag set, skipping phase 5
+$ blockdev --getsize64 /dev/loop0
+134217728
+$ e2fsck -fy /dev/loop0 >/dev/null 2>&1; resize2fs /dev/loop0 2>&1 | grep 'blocks long'
+The filesystem on /dev/loop0 is now 32768 (4k) blocks long.
+$ df -h e | awk 'NR==2 {print $2}'
+120M
+
+## 4. Geräte: Kennungen und udev-Regeln (nur Syntax)
+$ blkid -s UUID -o value /dev/loop0 | awk '{print length($0), "Zeichen"}'
+36 Zeichen
+$ udevadm verify 99-uebung.rules 2>&1 | tail -1 | sed 's|^.*99|99|'
+  Fail:    0
+$ udevadm verify kaputt.rules 2>&1 | head -2 | sed 's|^.*kaputt|kaputt|'
+kaputt.rules:1 Invalid key/value pair, ignoring.
+kaputt.rules: udev rules check failed.
+
+## 5. RAID mit mdadm: Befehle nur als Text (Kernel-Treiber md fehlt im Container)
+$ ls /proc/mdstat 2>&1 | sed 's|.*No such.*|/proc/mdstat fehlt: kein md-Treiber im Container|'
+/proc/mdstat fehlt: kein md-Treiber im Container
+# nicht ausgeführt: mdadm --create /dev/md0 --level=1 --raid-devices=2 /dev/loop1 /dev/loop2
+$ mdadm --version | cut -c1-12
+mdadm - v4.3 - 2024-02-15 - Ubuntu 4.3-1ubuntu2.1
+$ mdadm --create /dev/md0 --level=1 --raid-devices=2 --run /dev/loop2 /dev/loop3 2>&1 | sed 's|/dev/loop[0-9]*|LOOP|g'; rm -f /dev/md0
+mdadm: Note: this array has metadata at the start and
+    may not be suitable as a boot device.  If you plan to
+    store '/boot' on this device please ensure that
+    your boot-loader understands md/v1.x metadata, or use
+    --metadata=0.90
+modprobe: FATAL: Module md_mod not found in directory /lib/modules/6.18.44-fc-v880
+mdadm: Fail to create md0 when using /sys/module/md_mod/parameters/new_array, fallback to creation via node
+modprobe: FATAL: Module md_mod not found in directory /lib/modules/6.18.44-fc-v880
+mdadm: Fail to create md0 when using /sys/module/md_mod/parameters/new_array, fallback to creation via node
+mdadm: unexpected failure opening /dev/md0
+
+## 6. LVM: Metadaten (PV, VG) im Container möglich, logische Volumes nicht
+$ pvcreate -q /dev/loop2 /dev/loop3 | sed 's|/dev/loop[0-9]*|PV|'; echo Rückgabewert $?
+  Physical volume "PV" successfully created.
+  Physical volume "PV" successfully created.
+Rückgabewert 0
+$ vgcreate -q vgue /dev/loop2 | sed 's|/dev/loop[0-9]*|PV|'
+  Volume group "vgue" successfully created
+$ vgextend vgue /dev/loop3 | sed 's|/dev/loop[0-9]*|PV|'
+  Volume group "vgue" successfully extended
+$ vgs --noheadings -o vg_name,pv_count,vg_size 2>/dev/null | tr -s ' '
+ vgue 2 56.00m
+$ lvcreate -L 8M -n lvue vgue 2>&1 | head -2
+  /dev/mapper/control: open failed: No such device
+  Failure to communicate with kernel device-mapper driver.
+$ vgremove -f vgue | head -1; pvremove -q /dev/loop2 /dev/loop3 2>&1 | head -1
+  Volume group "vgue" successfully removed
+  Labels on physical volume "/dev/loop2" successfully wiped.
+
+## 7. Erweiterter Speicherzugriff: Werkzeuge vorhanden?
+$ for c in iscsiadm tgtadm multipath nbd-client lsblk wipefs; do printf '%s:%s ' $c $(command -v $c >/dev/null && echo ja || echo nein); done; echo
+iscsiadm:ja tgtadm:ja multipath:ja nbd-client:nein lsblk:ja wipefs:ja 
+
+## 8. Fehlersuche: Dateisystem beschädigt und repariert
+$ e2fsck -fn /dev/loop0 2>&1 | grep -m2 -iE 'superblock|magic' | sed 's|/dev/loop[0-9]*|LOOP|'
+ext2fs_open2: Bad magic number in super-block
+e2fsck: Superblock invalid, trying backup blocks...
+# Gerät neu angelegt

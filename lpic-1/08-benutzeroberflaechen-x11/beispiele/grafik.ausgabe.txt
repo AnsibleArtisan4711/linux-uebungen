@@ -1,0 +1,35 @@
+
+## 1. X-Server starten (virtuell, ohne Bildschirm)
+$ ps -p $XP -o comm=
+Xvfb
+
+## 2. Verbindung und Anzeige abfragen
+$ echo DISPLAY=$DISPLAY
+DISPLAY=:77
+$ xdpyinfo | grep -E '^(name of display|number of screens)|dimensions:|depth of root'
+name of display:    :77
+number of screens:    1
+  dimensions:    800x600 pixels (203x152 millimeters)
+  depth of root window:    24 planes
+$ xdpyinfo | grep -E '^vendor string|^version number'
+version number:    11.0
+vendor string:    The X.Org Foundation
+
+## 3. Zugriffsrechte: xauth und Zugriffsliste
+$ touch $XAUTHORITY; xauth add :77 . $(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n'); xauth list | awk '{print $2}'
+MIT-MAGIC-COOKIE-1
+$ ls -l $XAUTHORITY | awk '{print $1}'
+-rw-------
+
+## 4. Desktop-Umgebung, Display-Manager und Sitzungstypen im System
+$ ls /usr/share/xsessions /usr/share/wayland-sessions 2>&1 | head -3
+ls: cannot access '/usr/share/xsessions': No such file or directory
+ls: cannot access '/usr/share/wayland-sessions': No such file or directory
+$ command -v gdm3 lightdm sddm startx xinit 2>&1 || echo 'kein Display-Manager und kein startx installiert (Container ohne Desktop)'
+kein Display-Manager und kein startx installiert (Container ohne Desktop)
+$ echo XDG_SESSION_TYPE=[${XDG_SESSION_TYPE:-}]
+XDG_SESSION_TYPE=[]
+
+## 5. Aufräumen
+$ pgrep -c Xvfb || true
+0

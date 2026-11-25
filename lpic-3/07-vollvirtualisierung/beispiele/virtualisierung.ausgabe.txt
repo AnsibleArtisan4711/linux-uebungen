@@ -1,0 +1,91 @@
+
+## 1. Virtualisierungskonzepte: Was bietet dieses System?
+$ grep -cE 'vmx|svm' /proc/cpuinfo | sed 's|^|Zeilen mit vmx oder svm in /proc/cpuinfo: |'
+Zeilen mit vmx oder svm in /proc/cpuinfo: 0
+$ lscpu | grep -E '^Hypervisor vendor' | tr -s ' '; systemd-detect-virt
+Hypervisor vendor: KVM
+docker
+$ ls /dev/kvm 2>&1 | sed 's/^ls: cannot access/ls: kein Zugriff auf/'
+ls: kein Zugriff auf '/dev/kvm': No such file or directory
+
+## 2. Xen: Werkzeuge und Beispielkonfiguration (Xen-Hypervisor und xl sind nicht installiert)
+$ command -v xl xenstore-ls >/dev/null && echo vorhanden || echo 'xl nicht installiert: nicht ausgeführt'; ls /proc/xen 2>&1 | sed 's/^ls: cannot access/ls: kein Zugriff auf/'
+xl nicht installiert: nicht ausgeführt
+ls: kein Zugriff auf '/proc/xen': No such file or directory
+$ cut -d= -f1 domu.cfg | tr -d ' ' | tr '\n' ' '; echo
+name type memory vcpus disk vif 
+
+## 3. KVM und QEMU: Voraussetzungen und Befehlszeile (QEMU-Systememulation ist nicht installiert)
+$ command -v qemu-system-x86_64 qemu-img qemu-nbd | sed 's|.*/||' | tr '\n' ' '; echo
+qemu-img qemu-nbd 
+# nicht ausgeführt (Beispielbefehl): qemu-system-x86_64 -enable-kvm -m 256 -smp 1 -drive file=lab1.qcow2,if=virtio -nic bridge,br=br0,model=virtio-net-pci -nographic
+$ qemu-img --version | head -1 | cut -d' ' -f1-3
+qemu-img version 8.2.2
+
+## 4. libvirt: Verbindung, Domänen und Netzwerke (Testtreiber, keine echte VM)
+$ virsh --version; virsh -c test:///default uri
+10.0.0
+test:///default
+
+$ virsh -c test:///default list --all | tail -n +3 | awk 'NF {print $2, $3}'
+test running
+$ virsh -c test:///default net-list --all | tail -n +3 | awk 'NF {print $1, $2}'
+default active
+$ virt-xml-validate lab1.xml domain 2>&1 | tail -1
+lab1.xml validates
+
+## 5. VM-Abbilder: qcow2, Overlay, Konvertierung, Prüfung, Größe ändern
+$ qemu-img create -f qcow2 basis.qcow2 64M 2>&1 | sed 's/lazy_refcounts=off //; s/refcount_bits=16//' | cut -c1-70
+Formatting 'basis.qcow2', fmt=qcow2 cluster_size=65536 extended_l2=off
+$ qemu-img create -f qcow2 -b basis.qcow2 -F qcow2 overlay.qcow2 2>&1 | cut -c1-70
+Formatting 'overlay.qcow2', fmt=qcow2 cluster_size=65536 extended_l2=o
+$ qemu-img info overlay.qcow2 | grep -E '^(file format|virtual size|backing file:)' | sed 's|/tmp/lpic3/||'
+file format: qcow2
+virtual size: 64 MiB (67108864 bytes)
+backing file: basis.qcow2
+$ qemu-img convert -f qcow2 -O raw basis.qcow2 basis.raw && qemu-img info basis.raw | grep -E '^(file format|virtual size)'
+file format: raw
+virtual size: 64 MiB (67108864 bytes)
+$ qemu-img resize basis.qcow2 +64M 2>&1; qemu-img info basis.qcow2 | grep 'virtual size'
+Image resized.
+virtual size: 128 MiB (134217728 bytes)
+$ qemu-img snapshot -c vor-update basis.qcow2; qemu-img snapshot -l basis.qcow2 | awk 'NR>2 {print $2}'
+vor-update
+$ qemu-img check basis.qcow2 2>&1 | head -1
+No errors were found on the image.
+$ du -k --apparent-size basis.raw | cut -f1 | sed 's/^/Rohabbild scheinbar (KiB): /'; du -k basis.raw | cut -f1 | sed 's/^/Rohabbild belegt (KiB): /'
+Rohabbild scheinbar (KiB): 65536
+Rohabbild belegt (KiB): 4
+
+## 6. VM-Netzwerk: Bridge und TAP-Gerät (TAP wäre der Anschluss einer VM)
+$ ip link add br7 type bridge && ip tuntap add dev tap7 mode tap && ip link set tap7 master br7 && ip -d link show tap7 | grep -oE 'tun type tap|master br7' | tr '\n' ' '; echo
+master br7 tun type tap 
+$ bridge link show | grep -oE 'tap7|master br7' | tr '\n' ' '; echo
+tap7 master br7 
+$ virsh -c test:///default net-dumpxml default | grep -oE '<(bridge name|ip address)=[^/>]*' | tr '\n' ' '; echo
+<bridge name='virbr0' stp='on' delay='0' <ip address='192.168.122.1' netmask='255.255.255.0' 
+
+## 7. VM-Verwaltung: Lebenszyklus mit virsh (Testtreiber)
+$ vsh 'define lab1.xml' 'start lab1' 'suspend lab1' 'domstate lab1' 'resume lab1' 'autostart lab1' 'domstate lab1' 'destroy lab1' 'undefine lab1' | grep -E "^(Domain|paused|running|shut off)"
+Domain 'lab1' defined from lab1.xml
+Domain 'lab1' started
+Domain 'lab1' suspended
+paused
+Domain 'lab1' resumed
+Domain 'lab1' marked as autostarted
+running
+Domain 'lab1' destroyed
+Domain 'lab1' has been undefined
+
+## 8. Fehlersuche: ungültige Definition, fehlendes Backing File, kein libvirt-Dienst, beschädigtes Abbild
+$ vsh 'define kaputt.xml' | grep -E 'error' | head -2 | cut -c1-100
+error: Failed to define domain from kaputt.xml
+error: XML error: an os <type> must be specified
+$ virt-xml-validate kaputt.xml domain 2>&1 | tail -1 | cut -c1-70
+kaputt.xml fails to validate
+$ rm basis.qcow2; qemu-img check overlay.qcow2 2>&1 | head -1 | cut -c1-100 | sed 's|/tmp/lpic3/||g'
+qemu-img: Could not open 'overlay.qcow2': Could not open backing file: Could not open 'basis.qcow2':
+$ virsh -c qemu:///system list 2>&1 | head -1 | cut -c1-100
+error: failed to connect to the hypervisor
+$ qemu-img info kaputt.qcow2 2>&1 | grep -E 'file format' 
+file format: raw

@@ -1,0 +1,72 @@
+
+## 1. sudo: Regeln prüfen, bevor sie aktiv werden
+$ visudo -cf gut.sudoers
+gut.sudoers: parsed OK
+$ visudo -cf schlecht.sudoers 2>&1 | head -3
+schlecht.sudoers:1:49: syntax error
+ana ALL=(root) /usr/bin/systemctl restart nginx,
+                                                ^
+$ stat -c '%a' /etc/sudoers /etc/sudoers.d 2>&1
+440
+755
+
+## 2. SSH: Schlüsselpaar und Fingerabdruck
+$ ssh-keygen -q -t ed25519 -N '' -C uebung@labor -f schluessel
+$ ls -l schluessel schluessel.pub | awk '{print $1, $NF}'
+-rw------- schluessel
+-rw-r--r-- schluessel.pub
+$ ssh-keygen -lf schluessel.pub | awk '{print $1, $4}'
+256 (ED25519)
+$ cut -d' ' -f1 schluessel.pub
+ssh-ed25519
+
+## 3. SSH-Server: Konfiguration prüfen und ausgeben (kein Dienst gestartet)
+$ sshd -t -f /tmp/lpic1/sshd_config && echo 'Konfiguration in Ordnung'
+Konfiguration in Ordnung
+$ sshd -T -f /tmp/lpic1/sshd_config | grep -E '^(port|permitrootlogin|passwordauthentication|pubkeyauthentication|allowusers) '
+port 2222
+permitrootlogin no
+pubkeyauthentication yes
+passwordauthentication no
+allowusers ana
+allowusers ben
+$ sshd -t -f /tmp/lpic1/falsch_config 2>&1 | sed 's|/tmp/lpic1/||'
+falsch_config: line 1: Bad configuration option: PermitRootLogn
+falsch_config: terminating, 1 bad configuration options
+
+## 4. GPG: Schlüssel, Verschlüsseln, Signieren (Testschlüssel, eigenes GNUPGHOME)
+$ gpg --list-keys --with-colons 2>/dev/null | awk -F: '/^uid/ {print $10}'
+Uebung Labor <uebung@labor.example>
+$ gpg --batch --quiet --yes -r uebung@labor.example -o klar.txt.gpg -e klar.txt
+$ gpg --batch --quiet -d klar.txt.gpg 2>/dev/null
+Geheimer Text
+$ gpg --batch --quiet --yes --armor --detach-sign -o klar.txt.asc klar.txt
+$ gpg --batch --verify klar.txt.asc klar.txt 2>&1 | grep -E 'Good signature' | sed 's/.*Good signature from/Gültige Signatur von/'
+Gültige Signatur von "Uebung Labor <uebung@labor.example>" [ultimate]
+$ echo 'x' >> klar.txt; gpg --batch --verify klar.txt.asc klar.txt 2>&1 | grep -E 'BAD signature' | cut -c1-30
+gpg: BAD signature from "Uebun
+
+## 5. Backups: tar, Prüfsummen, Wiederherstellung
+$ tar czf sicherung.tgz daten
+$ tar tzf sicherung.tgz
+daten/
+daten/unter/
+daten/unter/b.txt
+daten/a.txt
+$ sha256sum sicherung.tgz > sicherung.sha256; sha256sum -c sicherung.sha256
+sicherung.tgz: OK
+$ tar xzf sicherung.tgz -C wieder
+$ diff -r daten wieder/daten && echo 'Wiederherstellung identisch'
+Wiederherstellung identisch
+$ rsync -a --dry-run --itemize-changes daten/ wieder/daten/ | wc -l
+0
+
+## 6. Dateien mit Sonderrechten und lauschende Dienste
+$ find /usr/bin /usr/sbin -xdev -perm -4000 -type f 2>/dev/null | sort | head -5
+/usr/bin/at
+/usr/bin/chfn
+/usr/bin/chsh
+/usr/bin/fusermount3
+/usr/bin/gpasswd
+$ ss -tln | awk 'NR>1 {n++} END {print n+0, "lauschende TCP-Sockets"}'
+3 lauschende TCP-Sockets

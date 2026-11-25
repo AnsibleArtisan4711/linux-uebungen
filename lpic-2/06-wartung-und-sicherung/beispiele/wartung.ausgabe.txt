@@ -1,0 +1,81 @@
+
+## 1. Aus dem Quellcode bauen: Quelltext, Makefile, Installation in ein eigenes Präfix
+$ tar czf hallo-1.0.tar.gz hallo-1.0 && tar tzf hallo-1.0.tar.gz | sort | head -3
+hallo-1.0/
+hallo-1.0/Makefile
+hallo-1.0/hallo.c
+$ mkdir src && tar xzf hallo-1.0.tar.gz -C src && make -C src/hallo-1.0 2>&1 | sed 's/^make: //'
+Entering directory '/tmp/lpic2/src/hallo-1.0'
+cc -O2 -o hallo hallo.c
+Leaving directory '/tmp/lpic2/src/hallo-1.0'
+$ make -C src/hallo-1.0 install PREFIX=/opt/hallo DESTDIR=/tmp/lpic2/inst 2>&1 | grep -c install | sed 's/.*/Installationsschritte: &/'
+Installationsschritte: 1
+$ /tmp/lpic2/inst/opt/hallo/bin/hallo
+Hallo aus dem Quellcode
+$ find inst -type f | sed 's|^|  |'
+  inst/opt/hallo/bin/hallo
+
+## 2. Paket und Quellcode zusammen: Pakete als Quelle, Abhängigkeiten der Übersetzung
+$ dpkg -s build-essential 2>&1 | grep -E '^(Status)' | head -1
+Status: install ok installed
+$ apt-get -s build-dep hello 2>&1 | grep -E 'E:|must|Skipping' | head -1 | cut -c1-70
+E: You must put some 'deb-src' URIs in your sources.list
+$ dpkg -S /usr/bin/make | cut -d: -f1
+make
+
+## 3. Gemeinsame Bibliotheken: eigene Bibliothek bauen und finden lassen
+$ gcc -shared -fPIC -o lib/libgruss.so.1 -Wl,-soname,libgruss.so.1 lib/gruss.c && ln -s libgruss.so.1 lib/libgruss.so && gcc -o lib/main lib/main.c -Llib -lgruss && echo gebaut
+gebaut
+$ lib/main 2>&1 | head -1
+lib/main: error while loading shared libraries: libgruss.so.1: cannot open shared object file: No such file or directory
+$ LD_LIBRARY_PATH=/tmp/lpic2/lib lib/main
+Hallo aus der Bibliothek
+$ ldd lib/main | grep gruss | sed 's/ (0x.*//'
+	libgruss.so.1 => not found
+$ LD_LIBRARY_PATH=/tmp/lpic2/lib ldd lib/main | grep gruss | sed 's|=> .*/lib/|=> <Sandkasten>/lib/|; s/ (0x.*//'
+	libgruss.so.1 => <Sandkasten>/lib/libgruss.so.1
+$ ldconfig -C /tmp/lpic2/ld.cache -f /tmp/lpic2/gruss.conf && ldconfig -C /tmp/lpic2/ld.cache -p | grep -c gruss | sed 's/.*/Einträge im eigenen Cache: &/'
+Einträge im eigenen Cache: 2
+
+## 4. Sicherungskonzepte: vollständig, inkrementell, Schnappschuss mit Hardlinks
+$ tar --listed-incremental=/tmp/lpic2/snap.snar -czf voll.tgz daten && tar tzf voll.tgz | wc -l | sed 's/.*/Einträge Vollsicherung: &/'
+Einträge Vollsicherung: 4
+$ tar --listed-incremental=/tmp/lpic2/snap.snar -czf inkr.tgz daten && tar tzf inkr.tgz | grep -v '/$' | sed 's/^/  /'
+  daten/3.txt
+$ rsync -a --link-dest=/tmp/lpic2/bak/t1 daten/ bak/t2/ && ls -i bak/t1/2.txt bak/t2/2.txt | awk '{print $1}' | uniq | wc -l | sed 's/.*/verschiedene Inodes für 2.txt: &/'
+verschiedene Inodes für 2.txt: 1
+$ ls bak/t2 | tr '\n' ' '; echo
+2.txt 3.txt 4.txt a 
+
+## 5. Sicherungswerkzeuge: cpio, dd, Abbild und Prüfsumme
+$ find daten -type f | cpio -o -H newc --quiet > daten.cpio && cpio -t --quiet < daten.cpio | sort | tr '\n' ' '; echo
+daten/2.txt daten/3.txt daten/4.txt daten/a/1.txt 
+$ dd if=daten.cpio of=abbild.img bs=512 conv=sync 2>&1 | tail -1 | sed 's/, .*//'
+1024 bytes (1.0 kB
+$ sha256sum daten.cpio | cut -c1-12 | sed 's/.*/Prüfsumme (Anfang): &.../'
+Prüfsumme (Anfang): 5c91708b80b9...
+$ tar tzf voll.tgz | head -2
+daten/
+daten/a/
+
+## 6. Systembenachrichtigung: Protokoll statt Mail (Mail wird nicht versendet)
+$ logger -t sicherung -p user.notice 'Sicherung beendet' && echo gesendet
+gesendet
+$ command -v mail mailx sendmail msmtp | sed 's|.*/||' | tr '\n' ' '; echo
+mail mailx sendmail 
+$ printf 'MAILTO=admin@lab.example\n0 3 * * * /usr/local/bin/sicherung.sh\n' > crontab.txt; crontab -n crontab.txt
+The syntax of the crontab file was successfully checked.
+
+## 7. Wartungsautomatisierung: Timer und Service prüfen
+$ systemd-analyze verify ./sicherung.service ./sicherung.timer 2>&1 | grep -v -i ipv6; echo Rückgabewert ${PIPESTATUS[0]}
+Rückgabewert 0
+$ systemd-analyze calendar '*-*-* 03:00:00' | grep -E 'Normalized'
+Normalized form: *-*-* 03:00:00
+
+## 8. Fehlersuche: Übersetzung scheitert
+$ gcc -o fehler fehler.c 2>&1 | head -1 | sed 's|^[^:]*:[0-9]*:[0-9]*: ||'
+fatal error: nichtda.h: No such file or directory
+$ gcc -o fehler2 /dev/null 2>&1 | head -1 | sed 's|.*: ||'
+in function `_start':
+$ ldd /bin/ls | grep -c 'not found' | sed 's/.*/fehlende Bibliotheken bei ls: &/'
+fehlende Bibliotheken bei ls: 0

@@ -1,0 +1,67 @@
+
+## 1. Apache: eigene Konfiguration mit zwei Virtual Hosts
+$ apache2ctl -t -f /tmp/lpic2/apache.conf 2>&1 | tail -1
+Syntax OK
+$ apache2ctl -S -f /tmp/lpic2/apache.conf 2>&1 | grep -E 'namevhost' | sed 's/ (.*//'
+         port 8081 namevhost a.lab.example
+         port 8081 namevhost b.lab.example
+$ curl -s -H 'Host: a.lab.example' http://127.0.0.1:8081/
+Seite A
+$ curl -s -H 'Host: b.lab.example' http://127.0.0.1:8081/
+Seite B
+$ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: b.lab.example' http://127.0.0.1:8081/intern/
+401
+$ curl -s -o /dev/null -w '%{http_code}\n' -u ana:Labor-Passwort -H 'Host: b.lab.example' http://127.0.0.1:8081/intern/
+200
+$ curl -s -o /dev/null -w '%{http_code}\n' -u ana:falsch -H 'Host: b.lab.example' http://127.0.0.1:8081/intern/
+401
+$ cat apache-access.log | head -3
+a.lab.example 200 /index.html
+b.lab.example 200 /index.html
+b.lab.example 401 /intern/
+
+## 2. Apache mit HTTPS: Zertifikat erzeugen und TLS prüfen
+$ apache2ctl -t -f /tmp/lpic2/apache-ssl.conf 2>&1 | tail -1
+Syntax OK
+$ curl -sk -H 'Host: a.lab.example' https://127.0.0.1:8443/
+Seite A
+$ curl -s -o /dev/null https://127.0.0.1:8443/; echo curl-Rückgabewert $? '(60 = Zertifikat nicht vertrauenswürdig)'
+curl-Rückgabewert 60 (60 = Zertifikat nicht vertrauenswürdig)
+$ echo | openssl s_client -connect 127.0.0.1:8443 -servername a.lab.example 2>/dev/null | grep -E '^New,|subject='
+subject=CN = a.lab.example
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+$ echo | openssl s_client -connect 127.0.0.1:8443 -tls1_2 2>/dev/null | grep -E '^New,'
+New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384
+
+## 3. Squid: Zwischenspeicher-Proxy mit Zugriffsregeln
+$ squid -k parse -f /tmp/lpic2/squid.conf 2>&1 | grep -E 'ERROR|FATAL' | head -2; echo parse beendet
+parse beendet
+$ squid -z -f /tmp/lpic2/squid.conf 2>&1 | grep -c 'Making directories' | sed 's/^/angelegte Cache-Verzeichnisse (Ausgabezeilen): /'
+angelegte Cache-Verzeichnisse (Ausgabezeilen): 16
+$ curl -s --noproxy '' -x http://127.0.0.1:8083 http://127.0.0.1:8082/
+Seite A
+$ curl -s -o /dev/null -w '%{http_code}\n' -x http://127.0.0.1:8083 http://test.gesperrt.example/
+403
+$ grep -oE 'TCP_[A-Z_]+/[0-9]+' squid-access.log | sort | uniq -c
+      1 TCP_DENIED/403
+      1 TCP_MISS/200
+
+## 4. Nginx: Webserver und Reverse Proxy
+$ nginx -t -c /tmp/lpic2/nginx.conf 2>&1 | sed 's|/tmp/lpic2/||'
+nginx: the configuration file nginx.conf syntax is ok
+nginx: configuration file nginx.conf test is successful
+$ curl -s http://127.0.0.1:8084/
+Seite B
+$ curl -s http://127.0.0.1:8084/proxy/
+Seite A
+$ curl -sI http://127.0.0.1:8084/ | grep -E '^(HTTP|Server)' | sed 's/[0-9.]*\r\?$//'
+HTTP/1.1 200 OK
+Server: nginx/1.24.0 (Ubuntu)
+
+## 5. Fehlersuche: Syntaxfehler und belegter Port
+$ apache2ctl -t -f /tmp/lpic2/kaputt.conf 2>&1 | head -1 | sed 's|/tmp/lpic2/||'
+AH00534: apache2: Configuration error: No MPM loaded.
+$ nginx -t -c /tmp/lpic2/nginx2.conf 2>&1 | head -1 | sed 's|/tmp/lpic2/||'
+2026/11/25 21:51:19 [emerg] 22779#22779: unexpected "}" in nginx2.conf:2
+$ nginx -c /tmp/lpic2/nginx3.conf 2>&1 | head -1 | sed 's|/tmp/lpic2/||'
+nginx: [emerg] bind() to 127.0.0.1:8090 failed (98: Address already in use)

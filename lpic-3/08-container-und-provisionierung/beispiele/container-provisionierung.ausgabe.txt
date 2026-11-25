@@ -1,0 +1,84 @@
+
+## 1. Container-Konzepte: Namensräume und Isolation von Hand
+$ ls /proc/self/ns | tr '\n' ' '; echo
+cgroup ipc mnt net pid pid_for_children time time_for_children user uts 
+$ unshare --uts --pid --fork --mount-proc bash -c 'hostname lpic3-isoliert; hostname; ps -e | wc -l | sed "s/^/Prozesse im neuen PID-Namensraum: /"'
+lpic3-isoliert
+Prozesse im neuen PID-Namensraum: 5
+$ hostname | sed 's/.*/Rechnername außerhalb bleibt unverändert: ja/'
+Rechnername außerhalb bleibt unverändert: ja
+$ unshare --net bash -c 'ip -br link | awk "{print \$1}" | tr "\n" " "; echo'
+lo 
+
+## 2. LXC: nicht installiert; ein einfacher Container aus Wurzelverzeichnis, chroot und Namensräumen
+$ command -v lxc-create lxc-start lxc-ls >/dev/null && echo vorhanden || echo 'LXC nicht installiert: nicht ausgeführt'
+LXC nicht installiert: nicht ausgeführt
+$ unshare --uts --pid --fork --mount --net chroot rootfs /bin/busybox sh -c 'busybox mount -t proc proc /proc; busybox hostname lxc-aehnlich; busybox hostname; busybox ps | wc -l | busybox sed "s/^/Prozesse: /"; busybox ls /bin | busybox head -1'
+lxc-aehnlich
+Prozesse: 5
+busybox
+
+## 3. Docker: Client vorhanden, Dienst fehlt; Abbild stattdessen mit Buildah und Containerfile bauen
+$ docker --version | cut -d, -f1
+Docker version 29.9.2
+$ docker info 2>&1 | grep -E 'ERROR|Cannot connect' | head -1 | cut -c1-90
+Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon r
+$ bd bud -q -t lab/hallo:1 -f Containerfile . 2>&1 | tail -1 | cut -c1-12 | sed 's/.*/Abbild gebaut (Kennung gekürzt)/'
+Abbild gebaut (Kennung gekürzt)
+$ pd images --format '{{.Repository}} {{.Tag}}'
+localhost/lab/hallo 1
+<none> <none>
+<none> <none>
+<none> <none>
+$ pd run --rm --network=none localhost/lab/hallo:1
+Hallo aus dem Container
+$ pd run --rm --network=none --entrypoint /bin/busybox localhost/lab/hallo:1 uname -s
+Linux
+
+## 4. OCI und Abbilder: Metadaten, Schichten, Export
+$ pd image inspect localhost/lab/hallo:1 --format '{{.Architecture}} {{.Os}} Schichten={{len .RootFS.Layers}}'
+amd64 linux Schichten=1
+$ pd save --format oci-archive -o hallo.tar localhost/lab/hallo:1 2>/dev/null && tar tf hallo.tar | grep -E 'index.json|oci-layout|blobs/sha256/' | sed 's|blobs/sha256/.*|blobs/sha256/<Hash>|' | sort -u | tr '\n' ' '; echo
+blobs/sha256/<Hash> index.json oci-layout 
+$ skopeo inspect oci-archive:hallo.tar | grep -E '"(Architecture|Os)"' | tr -d ' ,' | tr '\n' ' '; echo
+"Architecture":"amd64" "Os":"linux" 
+$ skopeo copy oci-archive:hallo.tar oci:ocidir:1 2>&1 | tail -1 | cut -c1-30; ls ocidir | tr '\n' ' '; echo
+Writing manifest to image dest
+blobs index.json oci-layout 
+
+## 5. Container-Netzwerk und -Speicher: Netzwerk none, Volume per Bind-Mount
+$ pd run --rm --network=none -v /tmp/lpic3/daten:/daten:ro --entrypoint /bin/busybox localhost/lab/hallo:1 cat /daten/info.txt
+Inhalt auf dem Host
+$ pd run --rm --network=none -v /tmp/lpic3/daten:/daten:ro --entrypoint /bin/busybox localhost/lab/hallo:1 touch /daten/neu 2>&1 | tail -1 | cut -c1-70
+touch: /daten/neu: Read-only file system
+$ pd run --rm --network=none --entrypoint /bin/busybox localhost/lab/hallo:1 ip -o link 2>&1 | awk '{print $2}' | tr '\n' ' '; echo
+lo: 
+
+## 6. Orchestrierung: Konzepte (Pod-Beschreibung als YAML prüfen, kein Cluster)
+$ python3 -c "import yaml; d=yaml.safe_load(open('pod.yaml')); print(d['kind'], d['metadata']['name'], d['spec']['containers'][0]['image'])"
+Pod lab-pod localhost/lab/hallo:1
+$ command -v kubectl kubeadm >/dev/null && echo vorhanden || echo 'kubectl nicht installiert: Cluster nicht ausgeführt'
+kubectl nicht installiert: Cluster nicht ausgeführt
+
+## 7. Provisionierung: cloud-init-Schema und Ansible lokal
+$ cloud-init schema -c user-data 2>&1 | tail -1
+Valid schema user-data
+$ ansible-playbook --syntax-check pb.yml 2>&1 | tail -1
+playbook: pb.yml
+$ ANSIBLE_LOCALHOST_WARNING=False ANSIBLE_INVENTORY_UNPARSED_WARNING=False ansible-playbook pb.yml 2>&1 | grep -E '^localhost|^PLAY RECAP' | sed 's/ *: / : /' | tr -s ' '
+PLAY RECAP *********************************************************************
+localhost : ok=2 changed=2 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0 
+$ ANSIBLE_LOCALHOST_WARNING=False ANSIBLE_INVENTORY_UNPARSED_WARNING=False ansible-playbook pb.yml 2>&1 | grep -E '^localhost' | tr -s ' '
+localhost : ok=2 changed=0 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0 
+
+## 8. Fehlersuche: Abbildname, Containerfile, Aufruf, Schema, Playbook
+$ pd run --rm localhost/lab/gibtsnicht:1 2>&1 | tail -1 | cut -c1-80
+Error: initializing source docker://localhost/lab/gibtsnicht:1: pinging containe
+$ bd bud -q -f falsch.cf . 2>&1 | tail -1 | cut -c1-90
+Error: building at STEP "COPY nichtda /x": checking on sources under "/tmp/lpic3": copier:
+$ pd run --rm --network=none --entrypoint /bin/gibtsnicht localhost/lab/hallo:1 2>&1 | tail -1 | cut -c1-100
+Error: runc: runc create failed: unable to start container process: error during container init: exe
+$ cloud-init schema -c user-falsch 2>&1 | grep -iE 'error|invalid|not of type' | head -1 | cut -c1-100
+Invalid user-data user-falsch
+$ ansible-playbook --syntax-check pb-falsch.yml 2>&1 | grep -E 'ERROR|couldn' | head -1 | cut -c1-110
+[ERROR]: couldn't resolve module/action 'ansible.builtin.gibtsnicht'. This often indicates a misspelling, miss

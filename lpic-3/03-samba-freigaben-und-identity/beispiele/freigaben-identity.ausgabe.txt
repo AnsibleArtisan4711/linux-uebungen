@@ -1,0 +1,83 @@
+
+## 1. Freigabe mit POSIX-Rechten und ACLs
+$ testparm -s smb.conf 2>&1 | grep -E 'Loaded services|Server role'
+Loaded services file OK.
+Server role: ROLE_STANDALONE
+$ ls -ld share | awk '{print $1, $3, $4}'
+drwxrws--- root projekt
+$ setfacl -m u:nobody:r-x share && getfacl -p share 2>/dev/null | grep -E '^(user:nobody|group::|mask)'
+user:nobody:r-x
+group::rwx
+mask::rwx
+$ setfacl -x u:nobody share; getfacl -p share 2>/dev/null | grep -c 'user:nobody' | sed 's/^/ACL-Einträge für nobody nach dem Entfernen: /'
+ACL-Einträge für nobody nach dem Entfernen: 0
+
+## 2. VFS-Module und Freigabeoptionen: Papierkorb, Sperrliste, versteckte Dateien
+$ smbpasswd -a smbtest: Rückgabewert 0
+$ testparm -s smb.conf 2>/dev/null | grep -E '^\s*(vfs objects|veto files|hide dot files|server signing) ' | sed 's/^\s*//'
+server signing = required
+veto files = /*.tmp/
+vfs objects = acl_xattr recycle
+$ smbclient -p 4456 //127.0.0.1/projekt -U smbtest%Labor1 -c ls 2>&1 | awk '/^  [a-z.]/ && $1 !~ /^\.\.?$/ {print $1, $2}' | sort | tr '\n' ';'; echo
+.versteckt H;datei.txt N;
+$ smbclient -p 4456 //127.0.0.1/projekt -U smbtest%Labor1 -c 'put smb.conf zu-loeschen.txt; del zu-loeschen.txt' 2>&1 | grep -c NT_STATUS | sed 's/^/Fehlermeldungen: /'
+Fehlermeldungen: 0
+$ ls -A share | tr '\n' ' '; echo; ls share/.papierkorb 2>/dev/null | tr '\n' ' '; echo
+.papierkorb .versteckt datei.txt muell.tmp 
+zu-loeschen.txt 
+$ smbclient -p 4456 //127.0.0.1/projekt -U smbtest%Labor1 -c 'put smb.conf x.tmp' 2>&1 | grep -oE 'NT_STATUS_[A-Z_]+' | head -1
+NT_STATUS_OBJECT_NAME_NOT_FOUND
+
+## 3. NT-ACLs (Erweiterte Attribute) und Zugriff als Linux-Client
+$ smbclient -p 4456 //127.0.0.1/projekt -U smbtest%Labor1 -c 'put smb.conf neu.txt' 2>&1 | grep -c 'putting file' | sed 's/^/Datei übertragen: /'; getfattr -d -m '^security' share/neu.txt 2>/dev/null | grep -oE '^security\.[A-Za-z]+' | sort -u
+Datei übertragen: 1
+security.NTACL
+$ smbclient -p 4456 //127.0.0.1/projekt -U smbtest%Labor1 -c 'allinfo neu.txt' 2>&1 | grep -E '^(attributes|create_time)' | sed 's/create_time.*/create_time vorhanden/'
+create_time vorhanden
+attributes: A (20)
+$ ls -l share/neu.txt | awk '{print $1, $3, $4}'
+-rwxrwx---+ smbtest projekt
+$ smbclient -p 4456 //127.0.0.1/projekt -U smbtest%Labor1 -c 'get datei.txt /tmp/lpic3/geholt.txt' 2>&1 | grep -c 'getting file' | sed 's/^/Datei geholt: /'; cat geholt.txt
+Datei geholt: 1
+hallo
+$ command -v mount.cifs smbtree cifscreds | sed 's|.*/||' | tr '\n' ' '; echo; echo 'mount.cifs fehlt: Einhängen der Freigabe nicht ausgeführt'
+smbtree 
+mount.cifs fehlt: Einhängen der Freigabe nicht ausgeführt
+
+## 4. Windows-Clients und Gruppenrichtlinien (nicht ausgeführt)
+Im Labor gibt es keinen Windows-Client. Gruppenrichtlinien liegen in SYSVOL (\\lab.example\sysvol); der DC aus Modul 2 stellt die Freigabe bereit. Prüfung der Freigabe:
+$ ls /usr/share/samba/setup 2>/dev/null | grep -c . | sed 's/^/Vorlagen für die Domänenanlage: /'
+Vorlagen für die Domänenanlage: 55
+
+## 5. FreeIPA: Architektur und Werkzeuge
+$ command -v ipa ipa-server-install ipa-client-install kinit krb5kdc ldapsearch dig | sed 's|.*/||' | tr '\n' ' '; echo
+ldapsearch dig 
+# nicht ausgeführt: FreeIPA-Server und -Client sind im Labor nicht installiert. Bestandteile laut Fachwissen:
+#   389 Directory Server (LDAP), MIT Kerberos (KDC), Dogtag (Zertifikate), BIND (DNS), Apache (Weboberfläche und API)
+
+## 6. FreeIPA: Verwaltung und Vertrauensstellung zu Active Directory (Befehle, nicht ausgeführt)
+# ipa user-add ana --first=Ana --last=Muster
+# ipa group-add-member team --users=ana
+# ipa hbacrule-add erlaube-ssh   (Host-based Access Control)
+# ipa trust-add --type=ad lab.example --admin Administrator --password
+
+## 7. NFS mit Kerberos: Exportoptionen
+$ exportfs -o rw,sync,no_subtree_check,sec=krb5p 127.0.0.1:/tmp/lpic3/share 2>&1; exportfs -v | grep -oE 'sec=[a-z0-9:]+|root_squash' | tr '\n' ' '; echo
+sec=krb5p root_squash 
+$ exportfs -u 127.0.0.1:/tmp/lpic3/share; exportfs -v | wc -l | sed 's/^/Exporte nach dem Aufheben: /'
+Exporte nach dem Aufheben: 0
+$ grep -c nfs /proc/filesystems | sed 's/^0$/kein NFS im Kernel: Einhängen nicht ausgeführt/'
+kein NFS im Kernel: Einhängen nicht ausgeführt
+$ cut -d' ' -f1 exports.beispiel auto.master.beispiel | tr '\n' ' '; echo; command -v automount || echo 'automount (autofs) nicht installiert'
+/srv/projekt /srv 
+automount (autofs) nicht installiert
+
+## 8. Fehlersuche: Anmeldung, Freigabe, Signierung, Konfiguration
+$ smbclient -p 4456 //127.0.0.1/projekt -U smbtest%falsch -c ls 2>&1 | head -1
+session setup failed: NT_STATUS_LOGON_FAILURE
+$ smbclient -p 4456 //127.0.0.1/gibtsnicht -U smbtest%Labor1 -c ls 2>&1 | head -1
+tree connect failed: NT_STATUS_BAD_NETWORK_NAME
+$ smbcontrol -s smb.conf smbd ping 2>&1 | grep -c PONG | sed 's/^/Antworten auf smbcontrol ping: /'
+Antworten auf smbcontrol ping: 1
+$ testparm -s falsch.conf 2>&1 | grep -i 'unknown parameter' | head -1
+Unknown parameter encountered: "workgrop"

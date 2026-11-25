@@ -1,0 +1,78 @@
+
+## 1. Aufbau: zwei Rechner und ein Router, drei Namensräume
+$ ip netns exec n5a ping -c1 -W1 10.50.2.2 | grep -E 'ttl|transmitted' | sed 's/time=.*//; s/, time.*//'
+64 bytes from 10.50.2.2: icmp_seq=1 ttl=63 
+1 packets transmitted, 1 received, 0% packet loss
+
+## 2. IPv6 und Adressen: Kurzschreibweise und Unicast-Typen (IPv6 ist im Container teils deaktiviert)
+$ python3 -c "import ipaddress as i; a=i.ip_address('2001:db8:0:0:0:0:0:1'); print(a, a.exploded)"
+2001:db8::1 2001:0db8:0000:0000:0000:0000:0000:0001
+$ python3 -c "import ipaddress as i; n=i.ip_network('2001:db8:10::/48'); print(n.num_addresses == 2**80, next(n.subnets(new_prefix=64)))"
+True 2001:db8:10::/64
+$ [ -d /proc/sys/net/ipv6 ] && echo 'IPv6 im Kernel vorhanden' || echo 'kein /proc/sys/net/ipv6: IPv6 im Container nicht verfügbar'
+kein /proc/sys/net/ipv6: IPv6 im Container nicht verfügbar
+
+## 3. Erweitertes Routing: statische Route, Policy-Routing, Tabelle
+$ ip -n n5a route add 10.60.0.0/24 via 10.50.1.1 && ip -n n5a route show | sed -n '2,3p'
+10.50.1.0/24 dev a0 proto kernel scope link src 10.50.1.2 
+10.60.0.0/24 via 10.50.1.1 dev a0 
+$ ip -n n5a rule add from 10.50.9.1 table 100 && ip -n n5a route add default via 10.50.1.1 table 100 && ip -n n5a rule | head -3
+0:	from all lookup local
+32765:	from 10.50.9.1 lookup 100
+32766:	from all lookup main
+$ ip -n n5a route show table 100
+default via 10.50.1.1 dev a0 
+$ ip -n n5a route get 10.50.2.2 | head -1 | sed 's/ uid.*//'
+10.50.2.2 via 10.50.1.1 dev a0 src 10.50.1.2
+
+## 4. Bonding, Bridge und VLAN: Befehle und Ergebnis im Container (Bridge geht, Bonding und VLAN gehen nicht)
+# Auf einer VM mit passendem Kernel (hier nicht ausgeführt):
+#   ip link add bond0 type bond mode active-backup miimon 100
+#   ip link add br0 type bridge
+#   ip link add link eth0 name eth0.10 type vlan id 10
+$ ip -n n5r link add bond0 type bond mode active-backup miimon 100 2>&1 | head -1
+Error: Unknown device type.
+$ ip -n n5r link add br0 type bridge && ip -n n5r link set x0 master br0 && ip -n n5r -d link show br0 | grep -oE 'bridge forward_delay [0-9]+' | head -1
+bridge forward_delay 1500
+$ ip netns exec n5r bridge link show | grep -oE 'master br0 state [a-z]+'
+master br0 state disabled
+$ ip -n n5r link add link r0 name r0.10 type vlan id 10 2>&1 | head -1
+Error: Unknown device type.
+$ [ -d /proc/net/bonding ] && echo vorhanden || echo 'kein /proc/net/bonding: Bonding-Treiber fehlt'
+kein /proc/net/bonding: Bonding-Treiber fehlt
+$ python3 -c "import yaml,sys; d=yaml.safe_load(open('bond-beispiel.netplan')); print(sorted(d['network']))" 2>&1 | tail -1
+['bonds', 'version', 'vlans']
+
+## 5. Firewall und Verbindungsverfolgung (nftables im Namensraum)
+$ ip netns exec n5r nft -c -f fw.nft && echo Syntax-OK
+Syntax-OK
+$ ip netns exec n5r nft -f fw.nft && ip netns exec n5r nft list chain inet filter forward | sed -n '2,5p'
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		ip daddr 10.50.2.2 tcp dport 8080 drop
+	}
+$ ip netns exec n5r iptables -S 2>&1 | head -2
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+
+## 6. Diagnose: ARP, Ports, Messung mit traceroute und tcpdump (kurz)
+$ ip netns exec n5a python3 -c "import urllib.request as u; print(u.urlopen('http://10.50.2.2:8081/', timeout=3).status)"
+200
+$ ip netns exec n5a python3 -c "import urllib.request as u; u.urlopen('http://10.50.2.2:8080/', timeout=2)" 2>&1 | tail -1 | cut -c1-40; ip netns exec n5r nft list chain inet filter forward | grep -c drop | sed 's/^/Regeln mit drop: /'
+urllib.error.URLError: <urlopen error ti
+Regeln mit drop: 1
+$ ip netns exec n5a traceroute -n -m3 -w1 10.50.2.2 2>&1 | awk 'NR>1 {print $1, $2}'
+1 10.50.1.1
+2 10.50.2.2
+$ ip -n n5a neigh | awk '{print $1, $NF}'
+10.50.1.1 REACHABLE
+$ ip netns exec n5r timeout 3 tcpdump -n -i r0 -c 2 icmp 2>&1 | grep -c 'ICMP' | sed 's/.*/ICMP-Pakete mitgeschnitten: &/' & sleep 1; ip netns exec n5a ping -c2 -W1 10.50.2.2 >/dev/null; wait
+ICMP-Pakete mitgeschnitten: 2
+
+## 7. Fehlersuche: Route entfernt, Fehler eingrenzen
+$ ip -n n5b route del default; ip netns exec n5a ping -c1 -W1 10.50.2.2 2>&1 | grep -E 'transmitted' | sed 's/, time.*//'
+1 packets transmitted, 0 received, 100% packet loss
+$ ip -n n5b route show | head -2
+10.50.2.0/24 dev b0 proto kernel scope link src 10.50.2.2 
+$ ip -n n5b route add default via 10.50.2.1; ip netns exec n5a ping -c1 -W1 10.50.2.2 2>&1 | grep -E 'transmitted' | sed 's/, time.*//'
+1 packets transmitted, 1 received, 0% packet loss

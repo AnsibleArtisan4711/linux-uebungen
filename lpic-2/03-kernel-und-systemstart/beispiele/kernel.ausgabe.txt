@@ -1,0 +1,88 @@
+
+## 1. Kernel-Komponenten
+$ uname -r | sed 's/-.*//' | awk -F. '{print "Hauptversion", $1, "Nebenversion", $2}'
+Hauptversion 6 Nebenversion 18
+$ cat /proc/version | cut -d' ' -f1-3
+Linux version 6.18.44-fc-v880
+$ ls /boot 2>&1 | head -2
+$ ls /lib/modules 2>&1 | head -2
+ls: cannot access '/lib/modules': No such file or directory
+$ ls /sys/module | head -3
+8250
+acpi
+amd_uncore
+
+## 2. Modulverwaltung: Konfiguration prüfen, ohne Module zu laden
+$ modprobe -C modprobe-test.conf -c | grep -E 'floppy|max_loop|meinname|uebung'
+blacklist floppy
+install uebung /bin/true
+alias meinname loop
+options loop max_loop=8
+$ lsmod 2>&1 | head -2
+libkmod: ERROR ../libkmod/libkmod-module.c:1762 kmod_module_new_from_loaded: could not open /proc/modules: No such file or directory
+Error: could not get list of modules: No such file or directory
+$ modprobe -n -v loop 2>&1 | head -2
+modprobe: FATAL: Module loop not found in directory /lib/modules/6.18.44-fc-v880
+
+## 3. Kernel bauen: Voraussetzungen prüfen (Quellen sind im Container nicht vorhanden)
+$ gcc --version | head -1 | cut -d' ' -f1,4
+gcc 13.3.0
+$ make --version | head -1
+GNU Make 4.3
+$ ls /usr/src 2>&1 | head -2
+python3.12
+$ zcat /proc/config.gz | grep -E '^CONFIG_(MODULES|BLK_DEV_LOOP|EXT4_FS|XFS_FS|BTRFS_FS)='
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_EXT4_FS=y
+CONFIG_XFS_FS=y
+CONFIG_BTRFS_FS=y
+
+## 4. Laufzeitparameter: sysctl lesen, in einem Netzwerk-Namensraum ändern
+$ sysctl -n kernel.hostname | sed 's/.*/<Rechnername>/'
+<Rechnername>
+$ sysctl -n vm.swappiness
+60
+$ sysctl net.ipv4.ip_forward
+net.ipv4.ip_forward = 0
+$ ip netns exec k3 sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
+$ ip netns exec k3 sysctl -n net.ipv4.ip_forward; sysctl -n net.ipv4.ip_forward
+1
+0
+$ grep -c '=' 99-uebung.conf
+2
+$ sysctl -p /nonexistent 2>&1 | head -1
+sysctl: cannot open "/nonexistent": No such file or directory
+
+## 5. Systemstart: initramfs von Hand bauen und lesen, GRUB-Eintrag als Text
+$ zcat init.cpio.gz | cpio -t --quiet | sort
+.
+bin
+bin/true
+dev
+init
+proc
+$ file init.cpio.gz 2>/dev/null | cut -d: -f2 | cut -c1-30
+ gzip compressed data, from Un
+$ grep -E 'linux|initrd' 40_uebung | awk '{print $1}' | tr '\n' ' '; echo
+linux initrd 
+$ command -v update-grub grub-install grub-mkconfig mkinitramfs update-initramfs dracut | sed 's|.*/||'
+mkinitramfs
+update-initramfs
+
+## 6. Systemstart prüfen: systemd-Dateien lesend
+$ systemd-analyze calendar 'Mon *-*-* 03:00' 2>&1 | grep Normalized
+Normalized form: Mon *-*-* 03:00:00
+$ ls /usr/lib/systemd/system/default.target /usr/lib/systemd/system/rescue.target /usr/lib/systemd/system/emergency.target
+/usr/lib/systemd/system/default.target
+/usr/lib/systemd/system/emergency.target
+/usr/lib/systemd/system/rescue.target
+
+## 7. Wiederherstellung: Rettungsmodus und Notfallmodus (nicht ausgeführt)
+$ grep -E '^(Description|Requires|After)=' /usr/lib/systemd/system/rescue.target
+Description=Rescue Mode
+Requires=sysinit.target rescue.service
+After=sysinit.target rescue.service
+$ grep -E '^(Description|Requires)=' /usr/lib/systemd/system/emergency.target
+Description=Emergency Mode
+Requires=emergency.service
