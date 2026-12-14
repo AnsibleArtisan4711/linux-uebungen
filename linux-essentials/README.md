@@ -5,7 +5,7 @@ Lernskript zum Kurs **Linux Essentials** in zwölf Modulen, von den Grundlagen �
 ## Wichtig: Was dieses Repository (noch) ist
 
 - Es enthält das **Skript als Markdown**, ein Kapitel pro Modul (`skript.md`), dazu [Einleitung](docs/skript-einleitung.md) und [Quellenverzeichnis](docs/skript-quellenverzeichnis.md) im Ordner `docs`.
-- Eine eigenständige Übungsreihe mit Aufgaben, Lösungen und Beispieldateien je Modul ist **noch nicht** Teil des Repositories.
+- Je Modul gibt es eine Übung mit Schritt-für-Schritt-Anleitung (`uebung.md`), dazu [Labor und Werkzeuge einrichten](werkzeuge-einrichten.md), [nicht bestätigte Befehle](befehle-nicht-bestaetigt.md) und [Anmerkungen zum Lehrplan](lehrplan-korrekturen.md). Beispieldateien und Testskripte gibt es nicht.
 - Laut Skript wurden die Beispiele, soweit es in einer Testumgebung möglich war, auf einem Ubuntu-24.04-System mit Bash ausprobiert; systemabhängige Ausgaben sind Beispielausgaben. Für dieses Repository wurden die Listings **nicht erneut ausgeführt**.
 - Befehle, die Daten löschen oder Systembereiche verändern, sind im Text gekennzeichnet. Führen Sie sie nur in einer Übungsumgebung aus, zum Beispiel in einer virtuellen Maschine.
 - Inhalt und Beispiele beruhen auf dem Lehrplan und auf fachlicher Recherche. Versionsnummern, Lebenszyklen und Prüfungsversionen ändern sich laufend. Aussagen zu Lizenzen und Compliance sind fachliche Einführungen und keine Rechtsberatung.
