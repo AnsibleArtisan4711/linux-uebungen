@@ -10,6 +10,7 @@ Linux-Grundlagen und PrÜfungsvorbereitung LPIC-1 bis LPIC-3. Alles auf Deutsch.
 | [lpic-1](lpic-1/) | Übungsreihe | LPIC-1 (PrÜfungsvorbereitung), 12 Module, 112 UE |
 | [lpic-2](lpic-2/) | Übungsreihe | LPIC-2 (PrÜfungsvorbereitung), 12 Module, 110 UE |
 | [lpic-3](lpic-3/) | Übungsreihe | LPIC-3 (PrÜfungsvorbereitung, Spezialisierungen 300, 303, 305, 306), 12 Module, 114 UE |
+| [rhel-familie](rhel-familie/) | Übungsreihe | RHEL und AlmaLinux (Betrieb, ohne Prüfungsvorbereitung), 12 Module, 108 UE |
 
 ## Lizenz
 
